@@ -26,20 +26,28 @@ Both candidates passed that bar, so the pick came down to resize behavior. Detai
 
 Handle one PTY well. No TUI yet.
 
-- [ ] Create a PTY and start a child process (command and arguments kept apart)
-- [ ] Async I/O path, with PTY reads on their own path
-- [ ] Bounded output channel with backpressure
-- [ ] Handle ANSI/VT sequences and keep the screen state
-- [ ] Pass resizes through (`SIGWINCH`, PTY winsize)
-- [ ] Scrollback buffer with a size cap
-- [ ] Unicode and wide character widths
-- [ ] Notice when a process exits, clean up after it, leave no zombies
+- [x] Create a PTY and start a child process (command and arguments kept apart)
+- [x] Read the pty on its own thread, one thread per session
+- [x] Bound the memory one session can use
+- [x] Handle ANSI/VT sequences and keep the screen state
+- [x] Pass resizes through (`SIGWINCH`, PTY winsize)
+- [x] Scrollback buffer with a size cap
+- [x] Unicode and wide character widths
+- [x] Notice when a process exits, clean up after it, leave no zombies
 - [ ] Session registry (`session::Manager`) that owns many sessions
 
+There is no output channel. The reader thread writes straight into the fixed-size screen state, so a
+session's memory is capped by its grid plus its scrollback no matter how much the child prints.
+Backpressure comes from the pty itself: a child that outruns the reader fills the kernel buffer and blocks.
+
 Done when:
-- [ ] `zsh`, `vim`, and `htop` all run without broken output
-- [ ] Full-screen programs redraw correctly after a resize
-- [ ] Starting and stopping 100 sessions leaks no file descriptors and no child processes
+- [x] `zsh`, `vim`, and a pager all run without broken output
+- [x] Full-screen programs redraw correctly after a resize
+- [x] Starting and stopping 100 sessions leaks no file descriptors and no child processes
+
+Checked by hand with `zsh -f -i`, `vim -u NONE`, `top -b -n 1`, and `less`. `htop` is not installed here, so
+`top` and `less` stood in for it. The resize check is real: shrinking vim from 80 to 30 columns moved its `~`
+markers down three rows, which only happens if vim itself got `SIGWINCH` and redrew.
 
 ---
 
@@ -47,6 +55,7 @@ Done when:
 
 - [ ] TUI skeleton on Ratatui + Crossterm
 - [ ] Turn raw mode and the alternate screen on and off safely, panic path included
+- [ ] Define the serializable screen snapshot that `app` reads, so it never sees parser types
 - [ ] Draw the terminal grid as a Ratatui widget
 - [ ] Send keyboard input to the active session
 - [ ] Three input modes: Navigation, Terminal, Command

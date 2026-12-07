@@ -72,13 +72,16 @@ We keep `portable-pty` for the PTY. `alacritty_terminal` ships its own `tty` mod
 ```text
 src/
   main.rs      entry point
+  lib.rs       module declarations
   cli.rs       clap commands and dispatch
   config.rs    read and write ~/.config/muxlo
-  project/     add, list, and switch projects
-  session/     PTYs, child processes, terminal screen state, session registry
-  app/         TUI state, input modes, drawing
-  agent/       agent events and state tracking (M5)
+  project.rs   add, list, and switch projects
+  session.rs   PTYs, child processes, terminal screen state, session registry
+  app.rs       TUI state, input modes, drawing
+  agent.rs     agent events and state tracking (M5)
 ```
+
+No `mod.rs`. A module that grows submodules becomes `name.rs` next to a `name/` directory.
 
 Do not split into crates until a boundary is real. When there is a clear reason to split, move it then.
 
