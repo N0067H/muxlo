@@ -1,0 +1,150 @@
+# Roadmap
+
+Milestones run in order. We mark one done only after we actually run its done conditions and see them pass.
+Anything we could not test gets written down as unverified, not done.
+
+**M2 is the first point where we can use muxlo for real.** Once we can open and switch tabs inside one project, we use it every day while we build the rest.
+
+---
+
+## M0 - Foundation
+
+This milestone is here to prove our terminal emulation guesses in code. If they are wrong, all of M1 sits on sand.
+
+- [ ] Clean up `Cargo.toml`, add the base dependencies (`anyhow`, `tracing`, `clap`)
+- [ ] Write a prototype that compares `alacritty_terminal` and `wezterm-term` on their real APIs
+- [ ] Prove the whole path: start a shell with `portable-pty`, push its output through the parser, get a screen grid
+- [ ] Write the choice into the decisions section of `AGENTS.md`
+- [ ] Set up CI (fmt, clippy, test)
+
+Done when: the prototype starts a real shell and draws `ls --color` with the right colors and the right cursor spot.
+
+---
+
+## M1 - Terminal Core
+
+Handle one PTY well. No TUI yet.
+
+- [ ] Create a PTY and start a child process (command and arguments kept apart)
+- [ ] Async I/O path, with PTY reads on their own path
+- [ ] Bounded output channel with backpressure
+- [ ] Handle ANSI/VT sequences and keep the screen state
+- [ ] Pass resizes through (`SIGWINCH`, PTY winsize)
+- [ ] Scrollback buffer with a size cap
+- [ ] Unicode and wide character widths
+- [ ] Notice when a process exits, clean up after it, leave no zombies
+- [ ] Session registry (`session::Manager`) that owns many sessions
+
+Done when:
+- [ ] `zsh`, `vim`, and `htop` all run without broken output
+- [ ] Full-screen programs redraw correctly after a resize
+- [ ] Starting and stopping 100 sessions leaks no file descriptors and no child processes
+
+---
+
+## M2 - Workspace TUI (first real use)
+
+- [ ] TUI skeleton on Ratatui + Crossterm
+- [ ] Turn raw mode and the alternate screen on and off safely, panic path included
+- [ ] Draw the terminal grid as a Ratatui widget
+- [ ] Send keyboard input to the active session
+- [ ] Three input modes: Navigation, Terminal, Command
+- [ ] Open, switch, and close tabs inside one project
+- [ ] Show the tab list in the sidebar
+
+Done when:
+- [ ] Two tabs run different programs and both stay alive when we switch
+- [ ] Everything can be done with the keyboard alone
+- [ ] The outer terminal goes back to normal even after a crash
+
+---
+
+## M3 - Projects
+
+- [ ] Read and write `~/.config/muxlo/` (TOML)
+- [ ] `muxlo project add|list|remove`
+- [ ] Project sidebar and project switching
+- [ ] Tab layout and working directory per project
+- [ ] Save and restore the tab layout (the layout, not the processes)
+
+Done when:
+- [ ] Three projects are registered and each one keeps its tab processes alive across switches
+- [ ] Projects and tab layout come back after a restart
+
+---
+
+## M4 - Daemon and Persistence
+
+Move the `session` module into the `muxlod` process. If we kept the ownership rule in `AGENTS.md`, this is a move, not a rewrite.
+
+- [ ] Split out the `muxlod` binary
+- [ ] Unix domain socket with `0600` permissions
+- [ ] Length-prefixed framing, a max message size, a protocol version
+- [ ] Request, response, and event messages built from the command and event types we already have
+- [ ] Hand `session` ownership to the daemon; the TUI becomes a client
+- [ ] Reattach to a session and replay its screen state
+- [ ] Daemon autostart, `muxlo daemon start|stop|status`
+- [ ] `muxlo session list|attach|kill`
+
+Done when:
+- [ ] Child processes keep running after the TUI exits
+- [ ] Reattaching brings back the screen and the scrollback
+- [ ] A daemon that dies never leaves the outer terminal stuck in raw mode
+- [ ] The socket is owner-only
+
+---
+
+## M5 - Agent Integration
+
+Output parsing stays out of the main path. The reason is in the agent state decision in `AGENTS.md`.
+
+- [ ] Check how Claude Code hooks are set up and what they send, then build the receiving side
+- [ ] Check Codex CLI's official event interface, then build the receiving side
+- [ ] Track agent state per session (working, waiting for input, done, error)
+- [ ] Show that state in the sidebar and on the tabs
+- [ ] Attention queue, plus a jump to the session that is waiting
+- [ ] Agents with no official interface stay normal sessions
+
+Done when:
+- [ ] Running Claude Code and Codex each shows a real waiting-for-input state
+- [ ] Both agents go through the same code path
+
+---
+
+## M6 - Developer Experience
+
+- [ ] Command palette
+- [ ] Per-project settings and tab presets
+- [ ] Custom key bindings
+- [ ] Git status display
+- [ ] Git worktree management
+
+---
+
+## M7 - Release
+
+- [ ] Integration tests
+- [ ] Check it works in real terminal emulators
+- [ ] Measure performance (output throughput, memory, idle CPU)
+- [ ] User docs and README
+- [ ] GitHub Actions release pipeline
+- [ ] Test on macOS (once we have a machine)
+- [ ] Pick a license (needs user approval)
+- [ ] Publish and register packages (needs user approval)
+
+---
+
+## MVP checklist
+
+All of this is only true once M4 is done.
+
+- [ ] We can register many projects
+- [ ] We can run many terminals per project
+- [ ] We can start Claude Code and Codex
+- [ ] Processes stay alive when we switch projects and tabs
+- [ ] Sessions stay alive after the TUI exits
+- [ ] We can reattach to sessions we already had
+- [ ] The main features work with the keyboard alone
+- [ ] The check sequence passes
+
+Showing agent state belongs to M5, so it is left out of the MVP on purpose.
