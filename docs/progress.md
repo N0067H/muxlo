@@ -4,21 +4,25 @@ Last updated: 2026-12-07
 
 ## Where we are
 
-M1 - Terminal Core is done. The `session` module runs programs on ptys, keeps their screens, and owns them
-through a registry. M2 is next.
+M2 - Workspace TUI is done. `muxlo` now starts a real interface: a sidebar with the tab list, the active
+session's screen in the main pane, and a status line. Tabs open, switch, and close with the keyboard alone.
+M3 is next.
 
 ## What is really in the repo
 
 ```text
-src/lib.rs             pub mod session
-src/session.rs         Manager, Session, SessionConfig, TerminalSize, the reader thread
-src/main.rs            placeholder until the CLI exists
+src/lib.rs               pub mod app, pub mod session
+src/app.rs               TUI state, input modes, key encoding, drawing
+src/session.rs           Manager, Session, SessionConfig, TerminalSize, the reader thread
+src/session/screen.rs    Screen, Cell, Color, Style, Cursor - the snapshot `app` reads
+src/main.rs              calls app::run
 examples/screen_dump.rs  runs a real program and prints the screen it drew
 tests/session_cleanup.rs runs alone so the descriptor count is not disturbed
 .github/workflows/ci.yml
 ```
 
-Dependencies: `alacritty_terminal` 0.26.0, `portable-pty` 0.9.0, `anyhow`.
+Dependencies: `alacritty_terminal` 0.26.0, `portable-pty` 0.9.0, `ratatui` 0.30.2, `serde` 1, `anyhow`.
+Crossterm comes in through `ratatui::crossterm`, so there is only one crossterm version to keep straight.
 
 ## Done
 
@@ -29,6 +33,8 @@ Dependencies: `alacritty_terminal` 0.26.0, `portable-pty` 0.9.0, `anyhow`.
 - Built `session`: open a pty, start a child, read it on its own thread, parse into screen state, resize,
   report the exit status, and clean up
 - Added `session::Manager`, which hands out ids and owns the sessions
+- Defined `session::screen::Screen` and made it the only way out of the parser
+- Built `app`: the Ratatui interface, three input modes, tabs, and key encoding
 
 ## How a session is put together
 
@@ -40,17 +46,60 @@ That thread also reaps the child. It drops the reader and the child handle befor
 so once `Session::wait` returns the descriptors are already closed. `Session::drop` hangs up the pty and
 leaves the thread to finish on its own, so dropping a session can never block.
 
+The reader thread and `Session::kill` share one lock around the child killer. The thread marks the child as
+reaped under that lock before it calls `wait`, and `kill` returns early when the mark is set. Without that,
+closing a tab whose program had already exited would send `SIGHUP` to a pid the kernel may have handed to
+someone else. M2 hits that path every time a tab closes on its own, so the guard is not theoretical.
+
+## The screen snapshot
+
+`Session::screen` returns a `Screen`: the size, one `Cell` per visible grid position in row-major order,
+the cursor position when it is visible, and whether the child asked for application cursor keys.
+It is built from `alacritty_terminal`'s own `renderable_content`, so wide characters, the display offset,
+and the cursor already come out adjusted.
+
+Everything in it derives `Serialize` and `Deserialize`. At M4 the same type goes over the socket unchanged.
+`app` never names an `alacritty_terminal` type, and `Session` no longer hands one out.
+
+Named colors collapse to their palette index, so the outer terminal keeps using the user's own theme.
+Dim named colors map to the plain index and carry the dim attribute instead.
+
+What the snapshot leaves out on purpose: scrollback (only the visible screen is in it), zero-width combining
+marks, and the cursor shape. Nothing in M2 needs them.
+
+## How the interface is put together
+
+`app::run` uses `ratatui::try_init` and `ratatui::try_restore`. `try_init` installs a panic hook that puts
+the terminal back before the normal hook runs, which is what covers the crash path.
+
+The loop is: read the terminal size, resize every session to the main pane, take a snapshot of the active
+session, draw, then wait up to 16 ms for a key. Every session is resized, not just the visible one, so a
+background program is already correct when you switch to it.
+
+Three modes. Terminal sends keys to the child. Navigation takes single letters for tabs and modes. Command
+reads a line after `:`. `ctrl+g` moves between Terminal and Navigation, and is the only key Terminal mode
+keeps for itself.
+
+Key encoding lives in `app`, because `session` only takes bytes. Arrow and Home/End keys follow the
+application cursor key mode reported in the snapshot, so programs that set `DECCKM` get `ESC O A` and the
+rest get `ESC [ A`.
+
+A tab closes itself when its program exits. When the last tab goes, muxlo exits. Starting a program that
+does not exist leaves a message in the status line instead of bringing the interface down.
+
 ## Next
 
-M2 - Workspace TUI. Start with the serializable screen snapshot, so the TUI never touches parser types,
-then put Ratatui and Crossterm on top of it.
+M3 - Projects. Start with `~/.config/muxlo/` and the TOML read and write path, then the project sidebar.
+`serde` is already in the tree for the snapshot, so only the TOML crate is missing.
 
 ## Things to keep in mind
 
-- `Session::with_screen` still hands out `alacritty_terminal` types. That is fine while there is no `app`,
-  but M2 has to define a serializable screen snapshot before the TUI reads anything.
 - `wezterm-term` is not on crates.io. Only a git dependency or an unofficial fork would work.
 - `alacritty_terminal` breaks API between minor versions. Pin it and read the changelog before bumping.
+- Ratatui 0.30 splits into `ratatui-core`, `ratatui-widgets` and a backend crate. The public API we use is
+  re-exported from `ratatui`, so we never name the subcrates.
+- Ratatui writes a style reset and a cursor move on every frame even when nothing changed, so muxlo never
+  idles at zero output. Worth measuring when M7 looks at idle CPU.
 - We only have Linux here (NixOS, x86_64). CI covers macOS, but nothing on macOS has been run by hand.
 - The descriptor and child-process test reads `/proc`, so it only runs on Linux.
 - Before M4, closing the TUI kills the child processes. That is on purpose, from the PTY ownership decision.
@@ -60,13 +109,29 @@ then put Ratatui and Crossterm on top of it.
 ## Checks we ran
 
 `cargo +nightly fmt`, `cargo clippy -- -D warnings`, and `cargo test` all pass.
-Eight tests: seven unit tests on `session`, plus the descriptor and child-process check that runs in its own process.
+Seventeen tests: ten on `session`, six on `app`, plus the descriptor and child-process check that runs in
+its own process.
 
-By hand, through `examples/screen_dump.rs`:
+By hand, through `examples/screen_dump.rs` driving the built `muxlo` binary inside a real pty:
+
+- the interface comes up with the sidebar, the shell's prompt in the main pane, and the status line
+- `:new vim -u NONE` opens a second tab, and switching back and forth leaves both programs running
+- resizing the outer terminal from 20x90 to 30x60 moved vim's `~` markers down ten rows, so vim got
+  `SIGWINCH` through muxlo and redrew
+- `x` closes a tab, and a tab whose shell runs `exit` closes itself
+- `:new nosuchprog` reports the failure in the status line and keeps running
+- a wide character still takes two cells after going through the snapshot and Ratatui
+
+Through a pty harness that reads the bytes muxlo writes:
+
+- colored and bold output reaches the outer terminal as `SGR` (`1`, `38;5;1`, `48;5;2`)
+- on `q` the alternate screen is left and `stty` reports `icanon echo` again
+- a build that panics right after `ratatui::try_init` also leaves the alternate screen and raw mode off
+
+Earlier, through `examples/screen_dump.rs` on `session` alone:
 
 - `zsh -f -i` drew its prompt, echoed typed input, and ran the command
-- `vim -u NONE` took input and drew a full screen; shrinking it from 80 to 30 columns moved its `~` markers
-  down three rows, so vim got `SIGWINCH` and redrew
+- `vim -u NONE` took input and drew a full screen
 - `top -b -n 1` and `less` both drew correctly, including the pager's alternate screen and paging input
 - `htop` is not installed here, so it is still unchecked
 

@@ -71,14 +71,15 @@ We keep `portable-pty` for the PTY. `alacritty_terminal` ships its own `tty` mod
 
 ```text
 src/
-  main.rs      entry point
-  lib.rs       module declarations
-  cli.rs       clap commands and dispatch
-  config.rs    read and write ~/.config/muxlo
-  project.rs   add, list, and switch projects
-  session.rs   PTYs, child processes, terminal screen state, session registry
-  app.rs       TUI state, input modes, drawing
-  agent.rs     agent events and state tracking (M5)
+  main.rs            entry point
+  lib.rs             module declarations
+  cli.rs             clap commands and dispatch
+  config.rs          read and write ~/.config/muxlo
+  project.rs         add, list, and switch projects
+  session.rs         PTYs, child processes, terminal screen state, session registry
+  session/screen.rs  the serializable screen snapshot app reads
+  app.rs             TUI state, input modes, drawing
+  agent.rs           agent events and state tracking (M5)
 ```
 
 No `mod.rs`. A module that grows submodules becomes `name.rs` next to a `name/` directory.

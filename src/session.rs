@@ -12,12 +12,17 @@ use anyhow::{Context, Result, anyhow};
 use portable_pty::{
     Child, ChildKiller, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system,
 };
+use serde::{Deserialize, Serialize};
+
+use crate::session::screen::Screen;
+
+pub mod screen;
 
 pub const DEFAULT_SCROLLBACK: usize = 10_000;
 
 const READ_BUFFER: usize = 8192;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalSize {
     pub rows: u16,
     pub cols: u16,
@@ -77,7 +82,7 @@ pub struct Session {
     master: Box<dyn MasterPty + Send>,
     writer: Mutex<Box<dyn Write + Send>>,
     terminal: Arc<Mutex<Term<VoidListener>>>,
-    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    reaper: Arc<Mutex<Reaper>>,
     exit: Arc<ExitSlot>,
     size: Mutex<TerminalSize>,
 }
@@ -95,7 +100,10 @@ impl Session {
 
         drop(pair.slave);
 
-        let killer = child.clone_killer();
+        let reaper = Arc::new(Mutex::new(Reaper {
+            killer: child.clone_killer(),
+            reaped: false,
+        }));
         let reader = pair
             .master
             .try_clone_reader()
@@ -120,7 +128,8 @@ impl Session {
             .spawn({
                 let terminal = Arc::clone(&terminal);
                 let exit = Arc::clone(&exit);
-                move || pump(reader, child, &terminal, &exit)
+                let reaper = Arc::clone(&reaper);
+                move || pump(reader, child, &terminal, &exit, &reaper)
             })
             .context("could not start the pty reader thread")?;
 
@@ -128,7 +137,7 @@ impl Session {
             master: pair.master,
             writer: Mutex::new(writer),
             terminal,
-            killer: Mutex::new(killer),
+            reaper,
             exit,
             size: Mutex::new(config.size),
         })
@@ -175,13 +184,13 @@ impl Session {
             .map_err(|_| anyhow!("the session size is poisoned"))
     }
 
-    pub fn with_screen<R>(&self, read: impl FnOnce(&Term<VoidListener>) -> R) -> Result<R> {
+    pub fn screen(&self) -> Result<Screen> {
         let terminal = self
             .terminal
             .lock()
             .map_err(|_| anyhow!("the terminal state is poisoned"))?;
 
-        Ok(read(&terminal))
+        Ok(screen::capture(&terminal))
     }
 
     pub fn exit_status(&self) -> Result<Option<ExitStatus>> {
@@ -193,9 +202,17 @@ impl Session {
     }
 
     pub fn kill(&self) -> Result<()> {
-        self.killer
+        let mut reaper = self
+            .reaper
             .lock()
-            .map_err(|_| anyhow!("the child killer is poisoned"))?
+            .map_err(|_| anyhow!("the child killer is poisoned"))?;
+
+        if reaper.reaped {
+            return Ok(());
+        }
+
+        reaper
+            .killer
             .kill()
             .context("could not signal the child process")
     }
@@ -265,6 +282,7 @@ fn pump(
     mut child: Box<dyn Child + Send + Sync>,
     terminal: &Mutex<Term<VoidListener>>,
     exit: &ExitSlot,
+    reaper: &Mutex<Reaper>,
 ) {
     let mut parser: Processor<StdSyncHandler> = Processor::new();
     let mut buffer = [0u8; READ_BUFFER];
@@ -284,12 +302,21 @@ fn pump(
         }
     }
 
+    if let Ok(mut reaper) = reaper.lock() {
+        reaper.reaped = true;
+    }
+
     let status = child.wait().map_err(|error| error.to_string());
 
     drop(reader);
     drop(child);
 
     exit.publish(status);
+}
+
+struct Reaper {
+    killer: Box<dyn ChildKiller + Send + Sync>,
+    reaped: bool,
 }
 
 #[derive(Default)]
@@ -343,8 +370,6 @@ impl ExitSlot {
 
 #[cfg(test)]
 mod tests {
-    use alacritty_terminal::index::{Column, Line};
-
     use super::*;
 
     const SMALL: TerminalSize = TerminalSize { rows: 6, cols: 20 };
@@ -413,16 +438,47 @@ mod tests {
         let session = run("printf 'ab\\355\\225\\234c'", SMALL);
         session.wait().expect("the shell should exit");
 
-        let cells = session
-            .with_screen(|term| {
-                let grid = term.grid();
-                (0..5)
-                    .map(|column| grid[Line(0)][Column(column)].c)
-                    .collect::<Vec<_>>()
-            })
-            .expect("the screen should be readable");
+        let snapshot = session.screen().expect("the screen should be readable");
+        let cells: Vec<char> = snapshot.row(0)[..5].iter().map(|cell| cell.ch).collect();
 
         assert_eq!(cells, vec!['a', 'b', '\u{d55c}', ' ', 'c']);
+    }
+
+    #[test]
+    fn colors_and_attributes_reach_the_snapshot() {
+        let session = run("printf '\\033[1;31mred\\033[0m.'", SMALL);
+        session.wait().expect("the shell should exit");
+
+        let snapshot = session.screen().expect("the screen should be readable");
+        let colored = snapshot.row(0)[0];
+        let plain = snapshot.row(0)[3];
+
+        assert_eq!(colored.ch, 'r');
+        assert_eq!(colored.fg, screen::Color::Indexed(1));
+        assert!(colored.style.bold);
+
+        assert_eq!(plain.fg, screen::Color::Default);
+        assert!(!plain.style.bold);
+    }
+
+    #[test]
+    fn the_snapshot_reports_where_the_cursor_sits() {
+        let session = run("printf 'hi'", SMALL);
+        session.wait().expect("the shell should exit");
+
+        let snapshot = session.screen().expect("the screen should be readable");
+
+        assert_eq!(snapshot.cursor, Some(screen::Cursor { row: 0, col: 2 }));
+    }
+
+    #[test]
+    fn killing_a_session_that_already_exited_signals_nothing() {
+        let session = run("exit 0", SMALL);
+        session.wait().expect("the shell should exit");
+
+        session
+            .kill()
+            .expect("a reaped child must not be signalled again");
     }
 
     #[test]
@@ -461,7 +517,7 @@ mod tests {
     fn removing_a_session_takes_it_out_of_the_registry() {
         let mut manager = Manager::new();
         let id = manager
-            .spawn(script("printf gone"))
+            .spawn(script("exec sleep 30"))
             .expect("the shell should start");
 
         let session = manager
@@ -490,17 +546,10 @@ mod tests {
         config
     }
 
-    fn row(session: &Session, line: i32) -> String {
+    fn row(session: &Session, line: u16) -> String {
         session
-            .with_screen(|term| {
-                let grid = term.grid();
-
-                (0..grid.columns())
-                    .map(|column| grid[Line(line)][Column(column)].c)
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
+            .screen()
             .expect("the screen should be readable")
+            .text(line)
     }
 }

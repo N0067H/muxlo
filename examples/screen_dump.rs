@@ -2,8 +2,6 @@ use std::env;
 use std::thread;
 use std::time::Duration;
 
-use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Line};
 use anyhow::{Result, anyhow, bail};
 
 use muxlo::session::{Session, SessionConfig, TerminalSize};
@@ -114,25 +112,11 @@ fn unescape(text: &str) -> String {
 }
 
 fn print_screen(session: &Session) -> Result<()> {
-    let size = session.size()?;
-    println!("--- screen {}x{} ---", size.rows, size.cols);
+    let screen = session.screen()?;
+    println!("--- screen {}x{} ---", screen.size.rows, screen.size.cols);
 
-    let rows = session.with_screen(|term| {
-        let grid = term.grid();
-
-        (0..grid.screen_lines())
-            .map(|line| {
-                (0..grid.columns())
-                    .map(|column| grid[Line(line as i32)][Column(column)].c)
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect::<Vec<_>>()
-    })?;
-
-    for (index, row) in rows.iter().enumerate() {
-        println!("{index:>3} |{row}|");
+    for row in 0..screen.size.rows {
+        println!("{row:>3} |{}|", screen.text(row));
     }
 
     Ok(())

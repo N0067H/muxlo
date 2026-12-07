@@ -15,7 +15,7 @@ This milestone is here to prove our terminal emulation guesses in code. If they 
 - [x] Prove the whole path: start a shell with `portable-pty`, push its output through the parser, get a screen grid
 - [x] Write the choice into the decisions section of `AGENTS.md`
 - [x] Set up CI (fmt, clippy, test)
-- [ ] Add `alacritty_terminal` and `portable-pty` in M1, together with the code that uses them
+- [x] Add `alacritty_terminal` and `portable-pty` in M1, together with the code that uses them
 
 Done when: the prototype starts a real shell and draws `ls --color` with the right colors and the right cursor spot.
 Both candidates passed that bar, so the pick came down to resize behavior. Details are in `AGENTS.md`.
@@ -53,19 +53,27 @@ markers down three rows, which only happens if vim itself got `SIGWINCH` and red
 
 ## M2 - Workspace TUI (first real use)
 
-- [ ] TUI skeleton on Ratatui + Crossterm
-- [ ] Turn raw mode and the alternate screen on and off safely, panic path included
-- [ ] Define the serializable screen snapshot that `app` reads, so it never sees parser types
-- [ ] Draw the terminal grid as a Ratatui widget
-- [ ] Send keyboard input to the active session
-- [ ] Three input modes: Navigation, Terminal, Command
-- [ ] Open, switch, and close tabs inside one project
-- [ ] Show the tab list in the sidebar
+- [x] TUI skeleton on Ratatui + Crossterm
+- [x] Turn raw mode and the alternate screen on and off safely, panic path included
+- [x] Define the serializable screen snapshot that `app` reads, so it never sees parser types
+- [x] Draw the terminal grid as a Ratatui widget
+- [x] Send keyboard input to the active session
+- [x] Three input modes: Navigation, Terminal, Command
+- [x] Open, switch, and close tabs inside one project
+- [x] Show the tab list in the sidebar
 
 Done when:
-- [ ] Two tabs run different programs and both stay alive when we switch
-- [ ] Everything can be done with the keyboard alone
-- [ ] The outer terminal goes back to normal even after a crash
+- [x] Two tabs run different programs and both stay alive when we switch
+- [x] Everything can be done with the keyboard alone
+- [x] The outer terminal goes back to normal even after a crash
+
+Checked by driving the built binary inside a real pty. `sh` in tab 1 kept running commands while `vim -u NONE`
+ran in tab 2, and switching either way left both alive. Resizing the outer terminal from 20x90 to 30x60 moved
+vim's `~` markers down ten rows, so the resize reached the child. Raw mode and the alternate screen came back
+on a clean quit and on a panic, checked with `stty` before and after.
+
+Scrollback has no view yet. The snapshot carries the visible screen only, so the buffer `session` keeps is
+not reachable from the TUI. That waits for a later milestone.
 
 ---
 
