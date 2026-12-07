@@ -34,7 +34,7 @@ Handle one PTY well. No TUI yet.
 - [x] Scrollback buffer with a size cap
 - [x] Unicode and wide character widths
 - [x] Notice when a process exits, clean up after it, leave no zombies
-- [ ] Session registry (`session::Manager`) that owns many sessions
+- [x] Session registry (`session::Manager`) that owns many sessions
 
 There is no output channel. The reader thread writes straight into the fixed-size screen state, so a
 session's memory is capped by its grid plus its scrollback no matter how much the child prints.

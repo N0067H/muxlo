@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
@@ -30,6 +31,46 @@ pub struct SessionConfig {
     pub env: Vec<(String, String)>,
     pub size: TerminalSize,
     pub scrollback: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SessionId(u64);
+
+#[derive(Default)]
+pub struct Manager {
+    sessions: HashMap<SessionId, Session>,
+    last_id: u64,
+}
+
+impl Manager {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn spawn(&mut self, config: SessionConfig) -> Result<SessionId> {
+        let session = Session::spawn(config)?;
+
+        self.last_id += 1;
+        let id = SessionId(self.last_id);
+        self.sessions.insert(id, session);
+
+        Ok(id)
+    }
+
+    pub fn get(&self, id: SessionId) -> Option<&Session> {
+        self.sessions.get(&id)
+    }
+
+    pub fn remove(&mut self, id: SessionId) -> Option<Session> {
+        self.sessions.remove(&id)
+    }
+
+    pub fn ids(&self) -> Vec<SessionId> {
+        let mut ids: Vec<SessionId> = self.sessions.keys().copied().collect();
+        ids.sort_unstable();
+
+        ids
+    }
 }
 
 pub struct Session {
@@ -384,11 +425,69 @@ mod tests {
         assert_eq!(cells, vec!['a', 'b', '\u{d55c}', ' ', 'c']);
     }
 
-    fn run(script: &str, size: TerminalSize) -> Session {
-        let mut config = SessionConfig::new("sh", size);
-        config.args = vec!["-c".to_string(), script.to_string()];
+    #[test]
+    fn the_registry_hands_out_distinct_ids() {
+        let mut manager = Manager::new();
 
-        Session::spawn(config).expect("the shell should start")
+        let first = manager
+            .spawn(script("printf first"))
+            .expect("the shell should start");
+        let second = manager
+            .spawn(script("printf second"))
+            .expect("the shell should start");
+
+        assert_ne!(first, second);
+        assert_eq!(manager.ids(), vec![first, second]);
+
+        for id in manager.ids() {
+            manager
+                .get(id)
+                .expect("the session should be there")
+                .wait()
+                .expect("it should exit");
+        }
+
+        assert_eq!(
+            row(manager.get(first).expect("the session should be there"), 0),
+            "first"
+        );
+        assert_eq!(
+            row(manager.get(second).expect("the session should be there"), 0),
+            "second"
+        );
+    }
+
+    #[test]
+    fn removing_a_session_takes_it_out_of_the_registry() {
+        let mut manager = Manager::new();
+        let id = manager
+            .spawn(script("printf gone"))
+            .expect("the shell should start");
+
+        let session = manager
+            .remove(id)
+            .expect("the session should be handed back");
+
+        assert!(manager.get(id).is_none());
+        assert!(manager.ids().is_empty());
+
+        session.kill().expect("the child should take the signal");
+        assert!(!session.wait().expect("the shell should exit").success());
+    }
+
+    fn run(source: &str, size: TerminalSize) -> Session {
+        Session::spawn(script_with_size(source, size)).expect("the shell should start")
+    }
+
+    fn script(source: &str) -> SessionConfig {
+        script_with_size(source, SMALL)
+    }
+
+    fn script_with_size(source: &str, size: TerminalSize) -> SessionConfig {
+        let mut config = SessionConfig::new("sh", size);
+        config.args = vec!["-c".to_string(), source.to_string()];
+
+        config
     }
 
     fn row(session: &Session, line: i32) -> String {

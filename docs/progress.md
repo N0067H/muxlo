@@ -4,14 +4,14 @@ Last updated: 2026-12-07
 
 ## Where we are
 
-M1 - Terminal Core. The `session` module runs one program on one pty and keeps its screen. The session
-registry is the one M1 item left.
+M1 - Terminal Core is done. The `session` module runs programs on ptys, keeps their screens, and owns them
+through a registry. M2 is next.
 
 ## What is really in the repo
 
 ```text
 src/lib.rs             pub mod session
-src/session/mod.rs     Session, SessionConfig, TerminalSize, the reader thread
+src/session.rs         Manager, Session, SessionConfig, TerminalSize, the reader thread
 src/main.rs            placeholder until the CLI exists
 examples/screen_dump.rs  runs a real program and prints the screen it drew
 tests/session_cleanup.rs runs alone so the descriptor count is not disturbed
@@ -28,6 +28,7 @@ Dependencies: `alacritty_terminal` 0.26.0, `portable-pty` 0.9.0, `anyhow`.
 - Set up CI
 - Built `session`: open a pty, start a child, read it on its own thread, parse into screen state, resize,
   report the exit status, and clean up
+- Added `session::Manager`, which hands out ids and owns the sessions
 
 ## How a session is put together
 
@@ -41,8 +42,8 @@ leaves the thread to finish on its own, so dropping a session can never block.
 
 ## Next
 
-Add `session::Manager`: a registry that owns many sessions, hands out ids, and drops them on request.
-That closes M1 and sets up M2.
+M2 - Workspace TUI. Start with the serializable screen snapshot, so the TUI never touches parser types,
+then put Ratatui and Crossterm on top of it.
 
 ## Things to keep in mind
 
@@ -58,8 +59,8 @@ That closes M1 and sets up M2.
 
 ## Checks we ran
 
-`cargo +nightly fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` all pass.
-Six tests: five unit tests on `session`, plus the descriptor and child-process check that runs in its own process.
+`cargo +nightly fmt`, `cargo clippy -- -D warnings`, and `cargo test` all pass.
+Eight tests: seven unit tests on `session`, plus the descriptor and child-process check that runs in its own process.
 
 By hand, through `examples/screen_dump.rs`:
 
