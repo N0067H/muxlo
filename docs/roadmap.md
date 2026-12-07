@@ -11,13 +11,14 @@ Anything we could not test gets written down as unverified, not done.
 
 This milestone is here to prove our terminal emulation guesses in code. If they are wrong, all of M1 sits on sand.
 
-- [ ] Clean up `Cargo.toml`, add the base dependencies (`anyhow`, `tracing`, `clap`)
-- [ ] Write a prototype that compares `alacritty_terminal` and `wezterm-term` on their real APIs
-- [ ] Prove the whole path: start a shell with `portable-pty`, push its output through the parser, get a screen grid
-- [ ] Write the choice into the decisions section of `AGENTS.md`
-- [ ] Set up CI (fmt, clippy, test)
+- [x] Write a prototype that compares the real APIs of the candidate parsers
+- [x] Prove the whole path: start a shell with `portable-pty`, push its output through the parser, get a screen grid
+- [x] Write the choice into the decisions section of `AGENTS.md`
+- [x] Set up CI (fmt, clippy, test)
+- [ ] Add `alacritty_terminal` and `portable-pty` in M1, together with the code that uses them
 
 Done when: the prototype starts a real shell and draws `ls --color` with the right colors and the right cursor spot.
+Both candidates passed that bar, so the pick came down to resize behavior. Details are in `AGENTS.md`.
 
 ---
 

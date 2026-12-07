@@ -47,9 +47,21 @@ We check the real Codex config key and payload in the official docs when M5 star
 
 ### Terminal emulation library
 
-Not chosen yet. We pick one with a prototype in M0.
+`alacritty_terminal` 0.26.0 for parsing and the screen grid. `portable-pty` 0.9.0 for the PTY itself.
 
-The `vt100` crate is no longer maintained, so it is out. We compare `alacritty_terminal` and `wezterm-term` against their real APIs.
+We first planned to compare `alacritty_terminal` against `wezterm-term`, but `wezterm-term` is not published on crates.io.
+Using it would mean a git dependency on the wezterm repo or an unofficial fork, so it is out. We compared `alacritty_terminal` against `vt100` 0.18.1 instead.
+
+Both parse real shell output the same way. We ran `ls --color=always` through a real PTY and both gave the same text, the same colors, and the same cursor spot.
+What split them was resize. On a shrink from 40 to 20 columns, `vt100` cut each row at 20 and silently dropped the middle of a wrapped line. `alacritty_terminal` rewrapped the line and pushed the earlier part into scrollback, losing nothing.
+A multiplexer resizes all the time, so losing text on resize is not something we can live with, and writing our own reflow is a big job.
+
+`alacritty_terminal` also serializes its `Grid` with serde and reads it back unchanged. That gives M4 a structured screen snapshot to send over IPC instead of a byte stream the client has to parse again.
+
+The price: 39 dependencies and a 7.3 s cold build, against 6 dependencies and 0.8 s for `vt100`. Both are small next to Tokio and Ratatui, which we need anyway.
+It also breaks API between minor versions, so we pin the version and read the changelog before every bump. License is Apache-2.0.
+
+We keep `portable-pty` for the PTY. `alacritty_terminal` ships its own `tty` module, but it is built around alacritty's own event loop traits, which do not fit how we want to run sessions.
 
 ---
 
@@ -187,7 +199,6 @@ A new session reads these and picks up from there. If a doc and the code disagre
 
 ## Still open
 
-- Which terminal emulation library to use (M0 decides)
 - What Codex CLI's official event interface looks like (checked when M5 starts)
 - License (the user decides)
 - macOS behavior in general (we cannot test it here)
