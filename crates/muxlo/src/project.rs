@@ -12,6 +12,17 @@ const FILE: &str = "projects.toml";
 pub struct Project {
     pub name: String,
     pub path: PathBuf,
+
+    #[serde(default, rename = "tab", skip_serializing_if = "Vec::is_empty")]
+    pub tabs: Vec<Tab>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tab {
+    pub program: String,
+
+    #[serde(default)]
+    pub args: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,7 +66,11 @@ impl Registry {
             bail!("a project named {name} is already registered");
         }
 
-        let project = Project { name, path };
+        let project = Project {
+            name,
+            path,
+            tabs: Vec::new(),
+        };
         self.projects.push(project.clone());
 
         Ok(project)
@@ -130,6 +145,43 @@ mod tests {
         assert_eq!(removed.name, "src");
         assert!(registry.projects().is_empty());
         assert!(registry.remove("src").is_err());
+    }
+
+    #[test]
+    fn a_project_can_carry_a_tab_preset() {
+        let registry: Registry = toml::from_str(
+            r#"
+            [[project]]
+            name = "muxlo"
+            path = "/tmp"
+
+            [[project.tab]]
+            program = "zsh"
+
+            [[project.tab]]
+            program = "vim"
+            args = ["-u", "NONE"]
+            "#,
+        )
+        .expect("the preset should parse");
+
+        let tabs = &registry.projects()[0].tabs;
+
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(tabs[1].program, "vim");
+        assert_eq!(tabs[1].args, vec!["-u", "NONE"]);
+    }
+
+    #[test]
+    fn a_project_without_a_preset_writes_none_back() {
+        let mut registry = Registry::default();
+        registry
+            .add(&source_directory(), None)
+            .expect("the directory should register");
+
+        let text = toml::to_string_pretty(&registry).expect("the list should serialize");
+
+        assert!(!text.contains("tab"), "{text}");
     }
 
     #[test]

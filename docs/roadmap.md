@@ -93,6 +93,12 @@ A workspace opens the first time you visit it, not at startup. Ten registered pr
 shells at launch. The layout is written once, on exit, so a crash loses it. That is a convenience, and M4
 takes the problem away by keeping the sessions in the daemon.
 
+M6 narrowed what `layout.toml` holds. It recorded the program and arguments of every tab so a cold start
+could replay them; tab presets in `projects.toml` now answer that question, so the file keeps only the
+project and tab we were last on. What a cold start opens is what the project says it opens, which is a
+sentence the user wrote rather than a snapshot of whatever happened to be running. The reason is in the
+tab preset decision in `AGENTS.md`.
+
 Done when:
 - [x] Three projects are registered and each one keeps its tab processes alive across switches
 - [x] Projects and tab layout come back after a restart
@@ -173,7 +179,7 @@ touched: Claude Code took `--settings` and Codex took `-c notify=...`.
 ## M6 - Developer Experience
 
 - [x] Command palette
-- [ ] Per-project settings and tab presets
+- [x] Per-project settings and tab presets
 - [x] Custom key bindings
 - [ ] Git status display
 - [ ] Git worktree management
@@ -187,10 +193,15 @@ The palette is the same action list with a filter over it. `space ?` opens it, t
 shows the whole key sequence for each action, so it doubles as the reference the one-line hint cannot be.
 It only covers actions that take no argument; `:new vim` and `:project notes` still want the command line.
 
+A project can say what it opens with. `[[project.tab]]` entries in `projects.toml` are the tab preset, and
+a project without one still gets a single shell. Presets answer the cold-start question that `layout.toml`
+used to answer, so that file lost its tab list and now records only where you were.
+
 Done when:
 - [x] A rebound key works and the interface tells you about it rather than the default
 - [x] A keys file we cannot read is reported with the offending key or action named
 - [x] The palette runs an action and lists the keys that actually reach it
+- [x] A project with a preset opens with it, and editing the preset changes what opens next time
 
 An unknown key, action or section names itself and muxlo stops before it touches the terminal, so a typo
 costs an error line rather than a mangled screen.

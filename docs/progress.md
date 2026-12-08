@@ -10,9 +10,8 @@ session's screen in the main pane, and a status line. Tabs open, switch, and clo
 M5 - Agent Integration is done. Claude Code and Codex both report their own state through their own
 official interface, the sidebar marks which session wants you, and `]a` jumps to it.
 
-M6 - Developer Experience is under way. Keys are data: every binding resolves to a named action,
-`keys.toml` overrides the defaults, and the palette is that same action list with a filter over it.
-Per-project settings and the Git work are what remain.
+M6 - Developer Experience is under way. Keys are data, the palette is that same action list with a filter
+over it, and a project now says what it opens with. The Git work is what remains.
 
 ## What is really in the repo
 
@@ -70,6 +69,7 @@ Crossterm comes in through `ratatui::crossterm`, so there is only one crossterm 
 - Added `agent`: both agents' official event interfaces, the state on each tab, and the attention jump
 - Turned the keymap into data: named actions, `keys.toml` overrides, and hints generated from the bindings
 - Added the command palette on `space ?`, built from the same action list
+- Gave projects a tab preset and took the tab list out of `layout.toml`
 
 ## How a session is put together
 
@@ -230,8 +230,23 @@ name = "muxlo"
 path = "/home/noobth/dev/muxlo"
 ```
 
-The tab layout is not in this file. It has its own `layout.toml`, so writing a layout on exit can never
-damage the list the user edits by hand.
+A project can also say what it opens with:
+
+```toml
+[[project]]
+name = "muxlo"
+path = "/home/noobth/dev/muxlo"
+
+[[project.tab]]
+program = "zsh"
+
+[[project.tab]]
+program = "vim"
+args = ["-u", "NONE"]
+```
+
+A project with no `[[project.tab]]` still gets a single shell, and `project add` writes none, so the
+simple case stays simple.
 
 ## The daemon
 
@@ -345,6 +360,39 @@ read `t new tab`, and unbinding something drops it from the line. Normal mode sh
 with opposite pairs collapsed to `h/l tab`, and the prefix menus show everything they hold. When an action
 has several keys, the shortest name wins, so the hint says `j` rather than `down`.
 
+## Two files, two questions
+
+`projects.toml` says what a project **is**. `layout.toml` says where you **were**.
+
+```toml
+# layout.toml, all of it
+active = "beta"
+
+[[workspace]]
+project = "alpha"
+active = 0
+
+[[workspace]]
+project = "beta"
+active = 1
+```
+
+It used to carry every tab's program and arguments too. Once the daemon owned the sessions that list was
+read in exactly one situation — the daemon had nothing — and replaying a snapshot there is a guess dressed
+up as a memory. Presets answer that question better, because the user wrote them down on purpose.
+
+So tabs come from the live sessions when the daemon has them, and from the preset when it does not. Editing
+a preset changes what opens next time; a saved snapshot would have shadowed the edit forever.
+
+The price is that tabs you opened by hand do not survive a daemon restart. They did not survive it as
+processes either.
+
+Taking the tab list out paid for itself immediately: `app::Tab` had been carrying `program` and `args`
+purely to write them back, and the compiler pointed that out the moment nothing read them.
+
+An older `layout.toml` with `[[workspace.tab]]` entries still parses — serde ignores what it does not
+know — so upgrading costs nothing and the stale tabs simply stop being read.
+
 ## The command palette
 
 `space ?` opens a list of every action that takes no argument, each with the key sequence that reaches it.
@@ -395,8 +443,8 @@ the Git work.
 ## Checks we ran
 
 `cargo +nightly fmt`, `cargo clippy -- -D warnings`, and `cargo test` all pass.
-Fifty-eight tests: sixteen on `app`, thirteen on `app::keymap`, ten on `session`, six on `project`, five on
-`agent`, four on `frame`, three on `app::layout`, plus the descriptor and child-process check that runs in
+Sixty-one tests: sixteen on `app`, thirteen on `app::keymap`, ten on `session`, eight on `project`, five on
+`agent`, four on `frame`, four on `app::layout`, plus the descriptor and child-process check that runs in
 its own process.
 
 The `app` tests no longer spawn shells. Tab bookkeeping moved onto `Workspace`, so selecting, stepping and
@@ -418,6 +466,15 @@ Through a pty harness that reads the bytes muxlo writes:
 - colored and bold output reaches the outer terminal as `SGR` (`1`, `38;5;1`, `48;5;2`)
 - on `q` the alternate screen is left and `stty` reports `icanon echo` again
 - a build that panics right after `ratatui::try_init` also leaves the alternate screen and raw mode off
+
+With a tab preset in `projects.toml`, through the real binary:
+
+- a project with `[[project.tab]] program = "vim"` opened with vim running, not a shell
+- adding a second preset entry gave that project two tabs on the next cold start
+- `layout.toml` came out holding only `active` and a per-project tab index, with no tab list
+- restarting the interface while the daemon still held the sessions reattached to them and did not re-run
+  the preset: three sessions before, three after
+- stopping the daemon, changing the preset from `vim` to `less`, and starting again opened `less`
 
 With the palette open, through the real binary:
 

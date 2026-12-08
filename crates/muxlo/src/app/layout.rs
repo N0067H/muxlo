@@ -20,17 +20,6 @@ pub struct Workspace {
 
     #[serde(default)]
     pub active: usize,
-
-    #[serde(default, rename = "tab")]
-    pub tabs: Vec<Tab>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Tab {
-    pub program: String,
-
-    #[serde(default)]
-    pub args: Vec<String>,
 }
 
 impl Layout {
@@ -67,6 +56,25 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_written_before_presets_still_reads() {
+        let layout: Layout = toml::from_str(
+            r#"
+            active = "muxlo"
+
+            [[workspace]]
+            project = "muxlo"
+            active = 1
+
+            [[workspace.tab]]
+            program = "sh"
+            "#,
+        )
+        .expect("an older layout should still parse");
+
+        assert_eq!(layout.workspaces[0].active, 1);
+    }
+
+    #[test]
     fn an_empty_file_reads_as_an_empty_layout() {
         let layout: Layout = toml::from_str("").expect("an empty file should parse");
 
@@ -81,7 +89,6 @@ mod tests {
 
         assert_eq!(taken.project, "muxlo");
         assert_eq!(taken.active, 1);
-        assert_eq!(taken.tabs.len(), 2);
         assert!(layout.take("muxlo").is_none());
         assert_eq!(layout.workspaces.len(), 1);
     }
@@ -93,21 +100,10 @@ mod tests {
                 Workspace {
                     project: "muxlo".to_string(),
                     active: 1,
-                    tabs: vec![
-                        Tab {
-                            program: "sh".to_string(),
-                            args: Vec::new(),
-                        },
-                        Tab {
-                            program: "vim".to_string(),
-                            args: vec!["-u".to_string(), "NONE".to_string()],
-                        },
-                    ],
                 },
                 Workspace {
                     project: "notes".to_string(),
                     active: 0,
-                    tabs: Vec::new(),
                 },
             ],
         }

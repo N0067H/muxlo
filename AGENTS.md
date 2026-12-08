@@ -35,6 +35,34 @@ What we save is the project list, the tab layout, and settings. That is a few do
 At M4 we split out the `muxlod` binary, and that forces a move to a workspace. That is the first real reason to make a separate crate.
 If we ever get data we need to query, we look at SQLite again then.
 
+### What a project opens with
+
+`projects.toml` says what a project is, including the tabs it opens with. `layout.toml` says where we were.
+Neither describes the other's half.
+
+We first had `layout.toml` record every tab's program and arguments so a cold start could replay them.
+Once the daemon owned the sessions, that list was only ever read when the daemon had nothing — and
+replaying a snapshot there is a guess dressed up as a memory. The `vim` it reopens is not the `vim` you
+were in; it just has the same name.
+
+So the tab list moved to the project, as a preset the user writes:
+
+```toml
+[[project]]
+name = "muxlo"
+path = "/home/noobth/dev/muxlo"
+
+[[project.tab]]
+program = "zsh"
+```
+
+Tabs come from the live sessions when the daemon has them, and from the preset when it does not. A project
+with no preset still gets one shell. Editing a preset changes what opens next time, which a saved snapshot
+would have quietly shadowed forever.
+
+The price: tabs you opened by hand do not survive a daemon restart. They did not survive it as processes
+either, and we would rather open what you asked for than guess at what you had.
+
 ### How we read agent state
 
 We only use the official event interfaces of Claude Code and Codex. We do not match patterns in terminal output.

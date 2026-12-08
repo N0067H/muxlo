@@ -19,7 +19,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use crate::agent;
 use crate::app::keymap::{Action, Choice, Keymap, Section};
 use crate::client::Client;
-use crate::project::{Project, Registry};
+use crate::project::{self, Project, Registry};
 
 pub mod keymap;
 pub mod layout;
@@ -62,7 +62,7 @@ struct App {
 
 struct Workspace {
     project: Project,
-    pending: Option<Vec<layout::Tab>>,
+    pending: Option<Vec<project::Tab>>,
     tabs: Vec<Tab>,
     active: usize,
     previous: usize,
@@ -71,8 +71,6 @@ struct Workspace {
 struct Tab {
     id: SessionId,
     title: String,
-    program: String,
-    args: Vec<String>,
     size: TerminalSize,
     agent: Option<AgentState>,
 }
@@ -124,13 +122,12 @@ impl App {
                     .map(Tab::attach)
                     .collect();
 
-                let wanted = restored.as_ref().map_or(0, |workspace| workspace.active);
+                let wanted = restored.map_or(0, |workspace| workspace.active);
                 let active = wanted.min(tabs.len().saturating_sub(1));
+                let preset = tabs.is_empty().then(|| project.tabs.clone());
 
                 Workspace {
-                    pending: tabs
-                        .is_empty()
-                        .then(|| restored.map_or_else(Vec::new, |workspace| workspace.tabs)),
+                    pending: preset,
                     project,
                     tabs,
                     active,
@@ -506,8 +503,6 @@ impl App {
         workspace.tabs.push(Tab {
             id,
             title: title(program),
-            program: program.to_string(),
-            args,
             size,
             agent: None,
         });
@@ -804,17 +799,8 @@ impl Tab {
         Self {
             id: session.id,
             title: title(&session.program),
-            program: session.program.clone(),
-            args: session.args.clone(),
             size: UNKNOWN_SIZE,
             agent: session.agent,
-        }
-    }
-
-    fn saved(&self) -> layout::Tab {
-        layout::Tab {
-            program: self.program.clone(),
-            args: self.args.clone(),
         }
     }
 }
@@ -961,10 +947,6 @@ fn saved_layout(workspaces: &[Workspace], active: usize) -> layout::Layout {
         .map(|workspace| layout::Workspace {
             project: workspace.project.name.clone(),
             active: workspace.active,
-            tabs: match &workspace.pending {
-                Some(pending) => pending.clone(),
-                None => workspace.tabs.iter().map(Tab::saved).collect(),
-            },
         })
         .collect();
 
@@ -995,6 +977,7 @@ fn working_directory() -> Result<Project> {
     Ok(Project {
         name: directory_name(&path),
         path,
+        tabs: Vec::new(),
     })
 }
 
@@ -1222,19 +1205,16 @@ mod tests {
     }
 
     #[test]
-    fn the_saved_layout_keeps_a_workspace_nobody_opened() {
-        let opened = workspace("one", 2);
-        let mut untouched = workspace("two", 0);
-        untouched.pending = Some(vec![layout::Tab {
-            program: "vim".to_string(),
-            args: vec!["-u".to_string(), "NONE".to_string()],
-        }]);
+    fn the_saved_layout_records_where_we_were_and_nothing_else() {
+        let mut opened = workspace("one", 3);
+        opened.select(2);
+        let untouched = workspace("two", 0);
 
         let saved = saved_layout(&[opened, untouched], 0);
 
         assert_eq!(saved.active.as_deref(), Some("one"));
-        assert_eq!(saved.workspaces[0].tabs.len(), 2);
-        assert_eq!(saved.workspaces[1].tabs[0].program, "vim");
+        assert_eq!(saved.workspaces[0].active, 2);
+        assert_eq!(saved.workspaces[1].project, "two");
     }
 
     #[test]
@@ -1318,6 +1298,7 @@ mod tests {
             project: Project {
                 name: name.to_string(),
                 path: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+                tabs: Vec::new(),
             },
             pending: None,
             tabs: (0..tabs).map(tab).collect(),
@@ -1330,8 +1311,6 @@ mod tests {
         Tab {
             id: SessionId(index as u64),
             title: "sh".to_string(),
-            program: "sh".to_string(),
-            args: Vec::new(),
             size: STARTUP_SIZE,
             agent: None,
         }
