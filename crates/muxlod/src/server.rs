@@ -116,6 +116,11 @@ impl Server {
 
                 Ok(Response::Done)
             }
+            Request::Agent { id, state } => {
+                self.with(id, |session| session.set_agent(state))?;
+
+                Ok(Response::Done)
+            }
         }
     }
 
@@ -151,6 +156,7 @@ impl Server {
                 program: session.config.program.clone(),
                 args: session.config.args.clone(),
                 running: matches!(session.exit_status(), Ok(None)),
+                agent: session.agent().unwrap_or(None),
             })
             .collect();
 

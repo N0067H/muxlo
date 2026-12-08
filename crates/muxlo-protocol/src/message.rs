@@ -9,15 +9,40 @@ pub struct SessionId(pub u64);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
-    Hello { version: u16 },
+    Hello {
+        version: u16,
+    },
     Status,
     Shutdown,
     Sessions,
     Spawn(Spawn),
-    Input { id: SessionId, bytes: Vec<u8> },
-    Resize { id: SessionId, size: TerminalSize },
-    Screen { id: SessionId, since: u64 },
-    Kill { id: SessionId },
+    Input {
+        id: SessionId,
+        bytes: Vec<u8>,
+    },
+    Resize {
+        id: SessionId,
+        size: TerminalSize,
+    },
+    Screen {
+        id: SessionId,
+        since: u64,
+    },
+    Kill {
+        id: SessionId,
+    },
+    Agent {
+        id: SessionId,
+        state: Option<AgentState>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgentState {
+    Working,
+    Waiting,
+    Done,
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +72,7 @@ pub struct SessionInfo {
     pub program: String,
     pub args: Vec<String>,
     pub running: bool,
+    pub agent: Option<AgentState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

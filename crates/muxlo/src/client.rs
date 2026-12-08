@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use muxlo_protocol::frame;
-use muxlo_protocol::message::{Request, Response, SessionId, SessionInfo, Spawn, Status};
+use muxlo_protocol::message::{
+    AgentState, Request, Response, SessionId, SessionInfo, Spawn, Status,
+};
 use muxlo_protocol::screen::{Screen, TerminalSize};
 use muxlo_protocol::socket;
 
@@ -90,6 +92,12 @@ impl Client {
 
     pub fn kill(&mut self, id: SessionId) -> Result<()> {
         self.ask(&Request::Kill { id })?;
+
+        Ok(())
+    }
+
+    pub fn agent(&mut self, id: SessionId, state: Option<AgentState>) -> Result<()> {
+        self.ask(&Request::Agent { id, state })?;
 
         Ok(())
     }

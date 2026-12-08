@@ -4,6 +4,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use muxlo_protocol::message::SessionId;
 
+use crate::agent;
 use crate::app;
 use crate::client::{self, Client};
 use crate::project::Registry;
@@ -14,6 +15,7 @@ pub fn run() -> Result<()> {
         Some(Command::Project { action }) => project(action),
         Some(Command::Daemon { action }) => daemon(action),
         Some(Command::Session { action }) => session(action),
+        Some(Command::Agent { action }) => report(action),
     }
 }
 
@@ -48,6 +50,27 @@ enum Command {
         #[command(subcommand)]
         action: SessionAction,
     },
+
+    #[command(about = "Report agent state from a hook, or print how to set one up")]
+    Agent {
+        #[command(subcommand)]
+        action: AgentAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum AgentAction {
+    #[command(about = "Read a Claude Code hook payload on stdin")]
+    Claude,
+
+    #[command(about = "Read a Codex notification given as an argument")]
+    Codex {
+        #[arg(help = "The notification Codex passes to the notify program")]
+        payload: String,
+    },
+
+    #[command(about = "Print the configuration each agent needs")]
+    Setup,
 }
 
 #[derive(Subcommand)]
@@ -121,6 +144,26 @@ fn project(action: ProjectAction) -> Result<()> {
     Ok(())
 }
 
+fn report(action: AgentAction) -> Result<()> {
+    match action {
+        AgentAction::Setup => {
+            agent::setup();
+
+            return Ok(());
+        }
+        AgentAction::Claude => quietly(agent::claude()),
+        AgentAction::Codex { payload } => quietly(agent::codex(&payload)),
+    }
+
+    Ok(())
+}
+
+fn quietly(outcome: Result<()>) {
+    if let Err(error) = outcome {
+        eprintln!("muxlo: {error:#}");
+    }
+}
+
 fn daemon(action: DaemonAction) -> Result<()> {
     match action {
         DaemonAction::Start => match Client::connect() {
@@ -163,10 +206,11 @@ fn session(action: SessionAction) -> Result<()> {
         SessionAction::List => {
             for session in client.sessions()? {
                 let state = if session.running { "running" } else { "exited" };
+                let agent = session.agent.map_or("-", agent::name);
                 let command = [vec![session.program], session.args].concat().join(" ");
 
                 println!(
-                    "{:>4}  {state:<8}  {:<16}  {command}",
+                    "{:>4}  {state:<8}  {agent:<8}  {:<16}  {command}",
                     session.id.0, session.label
                 );
             }

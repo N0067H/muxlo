@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use muxlo_protocol::message::{SessionId, SessionInfo, Spawn};
+use muxlo_protocol::message::{AgentState, SessionId, SessionInfo, Spawn};
 use muxlo_protocol::screen::{self, Screen, TerminalSize};
 use ratatui::DefaultTerminal;
 use ratatui::Frame;
@@ -16,6 +16,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
+use crate::agent;
 use crate::client::Client;
 use crate::project::{Project, Registry};
 
@@ -27,9 +28,11 @@ const CHECK: Duration = Duration::from_millis(500);
 const STARTUP_SIZE: TerminalSize = TerminalSize { rows: 24, cols: 80 };
 const UNKNOWN_SIZE: TerminalSize = TerminalSize { rows: 0, cols: 0 };
 
-const NORMAL_HINT: &str = "i insert  h/l tab  j/k project  g goto  space menu  :q quit";
+const NORMAL_HINT: &str = "i insert  h/l tab  j/k project  g goto  space menu  ]a waiting  :q quit";
 const GOTO_HINT: &str = "g  n/p tab  a last used  h/l first/last tab  g/e first/last project";
 const SPACE_HINT: &str = "space  n new tab  q close tab";
+const NEXT_HINT: &str = "]  a next agent waiting";
+const PREVIOUS_HINT: &str = "[  a previous agent waiting";
 const INSERT_HINT: &str = "ctrl+g normal";
 const EMPTY_HINT: &str = "no tabs here - press space n to open one";
 
@@ -70,6 +73,7 @@ struct Tab {
     program: String,
     args: Vec<String>,
     size: TerminalSize,
+    agent: Option<AgentState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +87,8 @@ enum Mode {
 enum Prefix {
     Goto,
     Space,
+    Next,
+    Previous,
 }
 
 impl App {
@@ -278,6 +284,8 @@ impl App {
             Mode::Normal(None) => self.normal(key),
             Mode::Normal(Some(Prefix::Goto)) => self.goto(key),
             Mode::Normal(Some(Prefix::Space)) => self.space(key),
+            Mode::Normal(Some(Prefix::Next)) => self.step_attention(key, 1),
+            Mode::Normal(Some(Prefix::Previous)) => self.step_attention(key, -1),
             Mode::Command => self.edit_command(key),
         }
     }
@@ -305,6 +313,8 @@ impl App {
             KeyCode::Char(':') => self.mode = Mode::Command,
             KeyCode::Char('g') => self.mode = Mode::Normal(Some(Prefix::Goto)),
             KeyCode::Char(' ') => self.mode = Mode::Normal(Some(Prefix::Space)),
+            KeyCode::Char(']') => self.mode = Mode::Normal(Some(Prefix::Next)),
+            KeyCode::Char('[') => self.mode = Mode::Normal(Some(Prefix::Previous)),
             KeyCode::Char('h') | KeyCode::Left => self.step_tab(-1),
             KeyCode::Char('l') | KeyCode::Right => self.step_tab(1),
             KeyCode::Char('k') | KeyCode::Up => self.step_project(-1),
@@ -339,6 +349,22 @@ impl App {
             KeyCode::Char('n') => self.open_tab(&default_shell(), Vec::new()),
             KeyCode::Char('q') => self.close_active_tab(),
             _ => {}
+        }
+    }
+
+    fn step_attention(&mut self, key: KeyEvent, step: isize) {
+        self.mode = Mode::Normal(None);
+
+        if key.code != KeyCode::Char('a') {
+            return;
+        }
+
+        match attention(&self.workspaces, self.active, step) {
+            Some((workspace, tab)) => {
+                self.enter(workspace);
+                self.select_tab(tab);
+            }
+            None => self.message = Some("no agent is waiting".to_string()),
         }
     }
 
@@ -447,6 +473,7 @@ impl App {
             program: program.to_string(),
             args,
             size,
+            agent: None,
         });
 
         let last = workspace.tabs.len() - 1;
@@ -477,9 +504,19 @@ impl App {
 
         self.checked = Instant::now();
 
-        let running: HashSet<SessionId> = self
-            .client
-            .sessions()?
+        let live = self.client.sessions()?;
+
+        for tab in self
+            .workspaces
+            .iter_mut()
+            .flat_map(|workspace| &mut workspace.tabs)
+        {
+            if let Some(session) = live.iter().find(|session| session.id == tab.id) {
+                tab.agent = session.agent;
+            }
+        }
+
+        let running: HashSet<SessionId> = live
             .into_iter()
             .filter(|session| session.running)
             .map(|session| session.id)
@@ -543,7 +580,7 @@ impl App {
         for (index, tab) in workspace.tabs.iter().enumerate() {
             let label = format!("{} {}", index + 1, tab.title);
 
-            lines.push(entry(&label, index == workspace.active));
+            lines.push(tab_entry(&label, index == workspace.active, tab.agent));
         }
 
         frame.render_widget(Paragraph::new(lines), inner);
@@ -607,11 +644,13 @@ impl App {
 
         let position = match workspace.tabs.get(workspace.active) {
             Some(tab) => format!(
-                " {}  {}/{} {}  ",
+                " {}  {}/{} {}{}  ",
                 workspace.project.name,
                 workspace.active + 1,
                 workspace.tabs.len(),
-                tab.title
+                tab.title,
+                tab.agent
+                    .map_or_else(String::new, |state| format!(" [{}]", agent::name(state)))
             ),
             None => format!(" {}  no tabs  ", workspace.project.name),
         };
@@ -674,6 +713,7 @@ impl Tab {
             program: session.program.clone(),
             args: session.args.clone(),
             size: UNKNOWN_SIZE,
+            agent: session.agent,
         }
     }
 
@@ -698,6 +738,8 @@ impl Mode {
             Mode::Normal(None) | Mode::Command => NORMAL_HINT,
             Mode::Normal(Some(Prefix::Goto)) => GOTO_HINT,
             Mode::Normal(Some(Prefix::Space)) => SPACE_HINT,
+            Mode::Normal(Some(Prefix::Next)) => NEXT_HINT,
+            Mode::Normal(Some(Prefix::Previous)) => PREVIOUS_HINT,
             Mode::Insert => INSERT_HINT,
         }
     }
@@ -735,6 +777,62 @@ fn section(title: &str) -> Line<'static> {
         title.to_string(),
         Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
     )
+}
+
+fn tab_entry(label: &str, active: bool, agent: Option<AgentState>) -> Line<'static> {
+    let mut line = entry(label, active);
+
+    if let Some(state) = agent {
+        let (glyph, colour) = badge_of(state);
+
+        line.push_span(Span::styled(format!(" {glyph}"), Style::new().fg(colour)));
+    }
+
+    line
+}
+
+fn badge_of(state: AgentState) -> (char, Color) {
+    match state {
+        AgentState::Working => ('~', Color::Blue),
+        AgentState::Waiting => ('!', Color::Yellow),
+        AgentState::Done => ('+', Color::Green),
+        AgentState::Failed => ('x', Color::Red),
+    }
+}
+
+fn wants_attention(state: Option<AgentState>) -> bool {
+    matches!(state, Some(AgentState::Waiting | AgentState::Done))
+}
+
+fn attention(workspaces: &[Workspace], from: usize, step: isize) -> Option<(usize, usize)> {
+    let places: Vec<(usize, usize)> = workspaces
+        .iter()
+        .enumerate()
+        .flat_map(|(workspace, open)| {
+            open.tabs
+                .iter()
+                .enumerate()
+                .filter(|(_, tab)| wants_attention(tab.agent))
+                .map(move |(tab, _)| (workspace, tab))
+        })
+        .collect();
+
+    if places.is_empty() {
+        return None;
+    }
+
+    let here = (from, workspaces[from].active);
+
+    let index = if step > 0 {
+        places.iter().position(|place| *place > here).unwrap_or(0)
+    } else {
+        places
+            .iter()
+            .rposition(|place| *place < here)
+            .unwrap_or(places.len() - 1)
+    };
+
+    Some(places[index])
 }
 
 fn entry(label: &str, active: bool) -> Line<'static> {
@@ -1040,6 +1138,54 @@ mod tests {
         encode(KeyEvent::new(code, modifiers), false).expect("the key should map to bytes")
     }
 
+    #[test]
+    fn the_attention_jump_walks_every_project_in_order() {
+        let mut one = workspace("one", 2);
+        let mut two = workspace("two", 2);
+        one.tabs[1].agent = Some(AgentState::Waiting);
+        two.tabs[0].agent = Some(AgentState::Done);
+
+        let mut workspaces = [one, two];
+
+        assert_eq!(attention(&workspaces, 0, 1), Some((0, 1)));
+
+        workspaces[0].active = 1;
+
+        assert_eq!(attention(&workspaces, 0, 1), Some((1, 0)));
+    }
+
+    #[test]
+    fn the_attention_jump_wraps_and_steps_back() {
+        let mut one = workspace("one", 2);
+        one.tabs[1].agent = Some(AgentState::Waiting);
+        let mut two = workspace("two", 1);
+        two.tabs[0].agent = Some(AgentState::Done);
+
+        let mut workspaces = [one, two];
+
+        assert_eq!(attention(&workspaces, 1, 1), Some((0, 1)));
+        assert_eq!(attention(&workspaces, 1, -1), Some((0, 1)));
+
+        workspaces[0].active = 1;
+
+        assert_eq!(attention(&workspaces, 0, -1), Some((1, 0)));
+    }
+
+    #[test]
+    fn a_working_agent_is_not_waiting_for_us() {
+        let mut only = workspace("one", 1);
+        only.tabs[0].agent = Some(AgentState::Working);
+
+        assert_eq!(attention(&[only], 0, 1), None);
+    }
+
+    #[test]
+    fn nothing_to_jump_to_when_no_agent_reported() {
+        let workspaces = [workspace("one", 2)];
+
+        assert_eq!(attention(&workspaces, 0, 1), None);
+    }
+
     fn workspace(name: &str, tabs: usize) -> Workspace {
         Workspace {
             project: Project {
@@ -1060,6 +1206,7 @@ mod tests {
             program: "sh".to_string(),
             args: Vec::new(),
             size: STARTUP_SIZE,
+            agent: None,
         }
     }
 }

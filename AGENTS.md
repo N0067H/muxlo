@@ -43,7 +43,10 @@ Reading the output covers more agents, but it breaks every time an agent changes
 Guessing approval prompts from output also puts muxlo in the middle of the agent's own permission flow. That goes against the security rules below.
 
 The price: we support fewer agents. A program with no official event path is just a normal terminal session, and we do not guess its state.
-We check the real Codex config key and payload in the official docs when M5 starts. We do not write it from memory.
+
+Both interfaces are now in. Claude Code runs a command per hook event with the payload on stdin; Codex runs one command on turn completion with the payload as an argument. They are not the same size: Claude Code reports working, waiting, done and failed, while Codex publishes a single `agent-turn-complete`, so a Codex session reaches done and never working. We report what each one actually says and leave the rest blank rather than filling the gap with guesses.
+
+A session carries `MUXLO_SESSION` so a hook can name itself. A hook that fails says so on stderr and exits zero: a muxlo problem must never disturb the agent it is watching.
 
 ### Terminal emulation library
 
@@ -83,12 +86,12 @@ crates/muxlod/           the daemon, the only thing that touches a pty
   server.rs              listener and client threads
   session.rs             PTYs, child processes, terminal screen state, session registry
   session/screen.rs      parser grid to protocol screen
-  agent.rs               agent events and state tracking (M5)
 
 crates/muxlo/            the client
   main.rs                entry point
   cli.rs                 clap commands and dispatch
   client.rs              talks to the daemon
+  agent.rs               reads each agent's own event shape into one state
   config.rs              read and write ~/.config/muxlo
   project.rs             add, list, and switch projects
   app.rs                 TUI state, input modes, drawing
@@ -220,6 +223,5 @@ A new session reads these and picks up from there. If a doc and the code disagre
 
 ## Still open
 
-- What Codex CLI's official event interface looks like (checked when M5 starts)
 - License (the user decides)
 - macOS behavior in general (we cannot test it here)

@@ -7,8 +7,8 @@ Last updated: 2026-12-07
 M2 - Workspace TUI is done. `muxlo` now starts a real interface: a sidebar with the tab list, the active
 session's screen in the main pane, and a status line. Tabs open, switch, and close with the keyboard alone.
 
-M4 - Daemon and Persistence is done bar `muxlo session attach`. `muxlod` owns every pty now and the TUI is
-a client, so sessions outlive the interface and come back when it starts again. M5 is next.
+M5 - Agent Integration is done. Claude Code and Codex both report their own state through their own
+official interface, the sidebar marks which session wants you, and `]a` jumps to it. M6 is next.
 
 ## What is really in the repo
 
@@ -33,6 +33,7 @@ crates/muxlo/               the client
   src/client.rs             connects to the daemon, starts one when none answers
   src/config.rs             read and write ~/.config/muxlo
   src/project.rs            Project, Registry - the project list
+  src/agent.rs              reads each agent's own event shape into one state
   src/app.rs                TUI state, input modes, key encoding, drawing
   src/app/layout.rs         the tab layout written to ~/.config/muxlo/layout.toml
 
@@ -43,7 +44,8 @@ crates/muxlo/               the client
 crate pulls in neither `alacritty_terminal` nor `ratatui`, so both sides share types without sharing weight.
 
 Dependencies: `alacritty_terminal` 0.26.0 and `portable-pty` 0.9.0 in the daemon, `ratatui` 0.30.2, `clap` 4
-(derive) and `toml` 1 in the client, `postcard` 1 and `serde` 1 in the protocol, `anyhow` everywhere.
+(derive), `toml` 1 and `serde_json` 1 in the client, `postcard` 1 and `serde` 1 in the protocol, `anyhow`
+everywhere.
 Crossterm comes in through `ratatui::crossterm`, so there is only one crossterm version to keep straight.
 
 ## Done
@@ -60,6 +62,7 @@ Crossterm comes in through `ratatui::crossterm`, so there is only one crossterm 
 - Built `config` and `project`: the project list on disk, plus `muxlo project add|list|remove`
 - Gave `app` one workspace per project, with a split sidebar, project switching, and a saved tab layout
 - Split the repo into three crates and moved pty ownership into `muxlod`, leaving the TUI a client
+- Added `agent`: both agents' official event interfaces, the state on each tab, and the attention jump
 
 ## How a session is put together
 
@@ -265,10 +268,53 @@ What is not done: `muxlod` is started with its own process group and its stdio o
 not call `setsid`, so closing the terminal that first started it may still take it down. That needs a real
 test on a desktop, and it needs `libc`.
 
+## Agent state
+
+Each agent publishes its own interface and we read only that. Claude Code runs a command per hook event and
+hands it the payload on **stdin**. Codex runs one command on turn completion and hands it the payload as an
+**argument**. `muxlo agent claude` and `muxlo agent codex` each parse their own shape, and from there the
+path is one: a `Report`, a `Request::Agent`, the daemon, and the state on `SessionInfo`.
+
+```text
+Claude Code hook ──stdin──►  muxlo agent claude ──┐
+                                                  ├──► Request::Agent ──► muxlod ──► SessionInfo.agent
+Codex notify ─────argv───►  muxlo agent codex  ──┘
+```
+
+Four states: working, waiting, done, failed. Waiting means the agent is blocked on you — Claude Code's
+permission prompt. Done means it finished its turn and the next move is yours. Both want your attention;
+waiting is the one that is actually stuck.
+
+The two interfaces are not the same size. Claude Code reports all four. Codex publishes exactly one event,
+`agent-turn-complete`, so a Codex session reaches done and never working or waiting. We report what each
+one says and leave the rest blank.
+
+A hook event we do not map reports **nothing** rather than clearing. An early version cleared, so an
+unrelated `auth_success` notification wiped the mark a permission prompt had just set. Only `SessionEnd`
+clears, which is also what stops a mark from outliving the agent that set it.
+
+Sessions carry `MUXLO_SESSION`, which the daemon adds when it hands out the id, so a hook can name itself.
+Run the same agent outside muxlo and the hook reports nothing and changes nothing. A hook that fails writes
+to stderr and exits zero — a muxlo problem must never disturb the agent it is watching, and a non-zero exit
+from a `Stop` hook can block Claude Code.
+
+No event message was needed. The client already asks the daemon for its session list every 500 ms to notice
+exits, so agent state rides along on a request that was already being made.
+
+`muxlo agent setup` prints the exact configuration each agent needs. It prints rather than writes: editing
+`~/.claude/settings.json` or `~/.codex/config.toml` is the user's call, not ours.
+
+## The interface
+
+The sidebar marks a tab with a letter and a colour: `~` working in blue, `!` waiting in yellow, `+` done in
+green, `x` failed in red. The status line spells out the active tab's state. `]a` and `[a` walk every
+session that wants attention, across projects, in the order the sidebar shows them — Helix puts next and
+previous of a category on `]` and `[`, and an agent that needs you is exactly that.
+
 ## Next
 
-M5 - Agent Integration. Check how Claude Code hooks are configured and what they send, build the receiving
-side, and add the event message the protocol has been waiting for.
+M6 - Developer Experience. Command palette, per-project settings and tab presets, custom key bindings, and
+the Git work.
 
 ## Things to keep in mind
 
@@ -287,8 +333,8 @@ side, and add the event message the protocol has been waiting for.
 ## Checks we ran
 
 `cargo +nightly fmt`, `cargo clippy -- -D warnings`, and `cargo test` all pass.
-Thirty-five tests: ten on `session`, ten on `app`, six on `project`, four on `frame`, three on
-`app::layout`, plus the descriptor and child-process check that runs in its own process.
+Forty-four tests: ten on `session`, fourteen on `app`, six on `project`, five on `agent`, four on `frame`,
+three on `app::layout`, plus the descriptor and child-process check that runs in its own process.
 
 The `app` tests no longer spawn shells. Tab bookkeeping moved onto `Workspace`, so selecting, stepping and
 closing are tested against plain values with no daemon in the way. What they used to cover through real
@@ -309,6 +355,26 @@ Through a pty harness that reads the bytes muxlo writes:
 - colored and bold output reaches the outer terminal as `SGR` (`1`, `38;5;1`, `48;5;2`)
 - on `q` the alternate screen is left and `stty` reports `icanon echo` again
 - a build that panics right after `ratatui::try_init` also leaves the alternate screen and raw mode off
+
+With the real agents, each running inside a muxlo session:
+
+- Claude Code 2.1.223 with its hooks pointed at `muxlo agent claude` through `--settings`: the session went
+  from no state to `working` when the prompt went in, then to `done` when the answer came back
+- Codex 0.174.0 with `notify` pointed at `muxlo agent codex` through `-c notify=[...]`: reached `done` on
+  turn completion
+- Neither needed the user's own `~/.claude/settings.json` or `~/.codex/config.toml` touched
+- Codex's payload carries a `client` field the documentation does not list; we read only `type`, so it is
+  ignored rather than fatal
+
+With the documented payload shapes, through the real binaries:
+
+- every Claude Code hook we map lands on its state, and `PreToolUse` and `SessionStart` change nothing
+- a `Notification` that is not a `permission_prompt` leaves an existing mark alone
+- `SessionEnd` clears the mark
+- the waiting tab shows `!` in the sidebar and `[waiting]` in the status line
+- `]a` from another project jumps straight to the waiting session, and says `no agent is waiting` when
+  nothing does
+- a hook run with no `MUXLO_SESSION` writes to stderr and exits `0`
 
 Against the real binaries, with `XDG_RUNTIME_DIR` and `XDG_CONFIG_HOME` on short scratch paths:
 

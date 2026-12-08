@@ -9,7 +9,7 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use anyhow::{Context, Result, anyhow};
-use muxlo_protocol::message::SessionId;
+use muxlo_protocol::message::{AgentState, SessionId};
 use muxlo_protocol::screen::{Screen, TerminalSize};
 use portable_pty::{
     Child, ChildKiller, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system,
@@ -43,10 +43,15 @@ impl Manager {
     }
 
     pub fn spawn(&mut self, label: String, config: SessionConfig) -> Result<SessionId> {
-        let session = Session::spawn(label, config)?;
-
         self.last_id += 1;
         let id = SessionId(self.last_id);
+
+        let mut config = config;
+        config
+            .env
+            .push(("MUXLO_SESSION".to_string(), id.0.to_string()));
+
+        let session = Session::spawn(label, config)?;
         self.sessions.insert(id, session);
 
         Ok(id)
@@ -71,6 +76,7 @@ impl Manager {
 pub struct Session {
     pub label: String,
     pub config: SessionConfig,
+    agent: Mutex<Option<AgentState>>,
     master: Box<dyn MasterPty + Send>,
     writer: Mutex<Box<dyn Write + Send>>,
     terminal: Arc<Mutex<Display>>,
@@ -130,6 +136,7 @@ impl Session {
 
         Ok(Self {
             label,
+            agent: Mutex::new(None),
             master: pair.master,
             writer: Mutex::new(writer),
             terminal,
@@ -196,6 +203,22 @@ impl Session {
         }
 
         Ok(Some(screen::capture(&display.term, display.revision)))
+    }
+
+    pub fn agent(&self) -> Result<Option<AgentState>> {
+        self.agent
+            .lock()
+            .map(|state| *state)
+            .map_err(|_| anyhow!("the agent state is poisoned"))
+    }
+
+    pub fn set_agent(&self, state: Option<AgentState>) -> Result<()> {
+        *self
+            .agent
+            .lock()
+            .map_err(|_| anyhow!("the agent state is poisoned"))? = state;
+
+        Ok(())
     }
 
     pub fn exit_status(&self) -> Result<Option<ExitStatus>> {

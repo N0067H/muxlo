@@ -142,16 +142,31 @@ dropped it out with a non-zero exit and left the terminal in canonical mode with
 
 Output parsing stays out of the main path. The reason is in the agent state decision in `AGENTS.md`.
 
-- [ ] Check how Claude Code hooks are set up and what they send, then build the receiving side
-- [ ] Check Codex CLI's official event interface, then build the receiving side
-- [ ] Track agent state per session (working, waiting for input, done, error)
-- [ ] Show that state in the sidebar and on the tabs
-- [ ] Attention queue, plus a jump to the session that is waiting
-- [ ] Agents with no official interface stay normal sessions
+- [x] Check how Claude Code hooks are set up and what they send, then build the receiving side
+- [x] Check Codex CLI's official event interface, then build the receiving side
+- [x] Track agent state per session (working, waiting for input, done, error)
+- [x] Show that state in the sidebar and on the tabs
+- [x] Attention queue, plus a jump to the session that is waiting
+- [x] Agents with no official interface stay normal sessions
+
+Claude Code runs a command per hook event and hands it the payload on stdin. Codex runs one command on
+turn completion and hands it the payload as an argument. Both end up in `muxlo agent`, which turns its own
+wire shape into the same state and reports it to the daemon. A session we were never told about has no
+state and draws no mark.
+
+The two interfaces are not the same size. Claude Code reports four states; Codex publishes one event,
+`agent-turn-complete`, so a Codex session can reach done and never working or waiting. That is the
+interface, not a gap in our reading of it.
 
 Done when:
-- [ ] Running Claude Code and Codex each shows a real waiting-for-input state
-- [ ] Both agents go through the same code path
+- [x] Running Claude Code and Codex each shows a real waiting-for-input state
+- [x] Both agents go through the same code path
+
+Checked against the real programs, not only the documented payloads. Claude Code 2.1.223 ran inside a muxlo
+session with its hooks pointed at `muxlo agent claude`, and the session went from nothing to working when
+the prompt went in and to done when the answer came back. Codex 0.174.0 ran the same way with `notify`
+pointed at `muxlo agent codex`, and reached done on turn completion. Neither needed the user's own config
+touched: Claude Code took `--settings` and Codex took `-c notify=...`.
 
 ---
 
