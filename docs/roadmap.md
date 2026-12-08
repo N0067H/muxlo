@@ -240,13 +240,13 @@ costs an error line rather than a mangled screen.
 
 All of this is only true once M4 is done.
 
-- [ ] We can register many projects
-- [ ] We can run many terminals per project
-- [ ] We can start Claude Code and Codex
-- [ ] Processes stay alive when we switch projects and tabs
-- [ ] Sessions stay alive after the TUI exits
-- [ ] We can reattach to sessions we already had
-- [ ] The main features work with the keyboard alone
-- [ ] The check sequence passes
+- [x] We can register many projects
+- [x] We can run many terminals per project
+- [x] We can start Claude Code and Codex
+- [x] Processes stay alive when we switch projects and tabs
+- [x] Sessions stay alive after the TUI exits
+- [x] We can reattach to sessions we already had
+- [x] The main features work with the keyboard alone
+- [x] The check sequence passes
 
 Showing agent state belongs to M5, so it is left out of the MVP on purpose.

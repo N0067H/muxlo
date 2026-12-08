@@ -588,6 +588,18 @@ Through the real binary with `XDG_CONFIG_HOME` pointed at a scratch directory:
 - no `.pending` file is left behind
 - `muxlo` with no command still opens the workspace
 
+Real agents, run inside a muxlo tab against a throwaway project. The hooks went into that project's own
+`.claude/settings.json`, never the user's `~/.claude/settings.json`, and Codex took its `notify` from a
+`-c` override rather than `~/.codex/config.toml`:
+
+- Claude Code drew its whole interface inside a tab, and typing a prompt moved the badge
+  `none -> ~ working -> + done`, with `+` staying put because the session was still alive
+- `claude -p` instead ended at no badge, which is right: print mode fires `UserPromptSubmit`, `Stop`,
+  `SessionEnd` back to back, and `SessionEnd` is the one event that clears the mark
+- `codex exec` with `notify` pointed at muxlo set `+` on `agent-turn-complete`
+- killing the interface outright left the session running with Claude Code still in it; `session list`
+  showed it, and reopening replayed the screen reflowed to a different width
+
 The command line, driven through a real pty at 100x24:
 
 - `:o`, `:p`, `:n`, `:a` and `:q` reached open, project, new, add and quit
