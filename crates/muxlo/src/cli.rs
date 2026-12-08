@@ -1,13 +1,15 @@
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use muxlo_protocol::message::SessionId;
 
 use crate::agent;
 use crate::app;
 use crate::client::{self, Client};
-use crate::project::Registry;
+use crate::git;
+use crate::project::{Project, Registry};
 
 pub fn run() -> Result<()> {
     match Cli::parse().command {
@@ -16,6 +18,7 @@ pub fn run() -> Result<()> {
         Some(Command::Daemon { action }) => daemon(action),
         Some(Command::Session { action }) => session(action),
         Some(Command::Agent { action }) => report(action),
+        Some(Command::Worktree { action }) => worktree(action),
     }
 }
 
@@ -55,6 +58,39 @@ enum Command {
     Agent {
         #[command(subcommand)]
         action: AgentAction,
+    },
+
+    #[command(about = "Work with git worktrees of a registered project")]
+    Worktree {
+        #[command(subcommand)]
+        action: WorktreeAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum WorktreeAction {
+    #[command(about = "Make a worktree for a branch and register it as a project")]
+    Add {
+        #[arg(help = "Project whose repository the worktree comes from")]
+        project: String,
+
+        #[arg(help = "Branch to check out, created when it does not exist")]
+        branch: String,
+
+        #[arg(long, help = "Where to put it, defaults to a sibling of the project")]
+        path: Option<PathBuf>,
+    },
+
+    #[command(about = "Print every worktree of a project's repository")]
+    List {
+        #[arg(help = "Project whose repository to look at")]
+        project: String,
+    },
+
+    #[command(about = "Remove a registered worktree and drop it from the project list")]
+    Remove {
+        #[arg(help = "Name of the worktree project to remove")]
+        name: String,
     },
 }
 
@@ -142,6 +178,70 @@ fn project(action: ProjectAction) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn worktree(action: WorktreeAction) -> Result<()> {
+    let mut registry = Registry::load()?;
+
+    match action {
+        WorktreeAction::List { project } => {
+            let project = find(&registry, &project)?;
+
+            for worktree in git::worktrees(&project.path)? {
+                println!("{:<16}  {}", worktree.head, worktree.path.display());
+            }
+        }
+        WorktreeAction::Add {
+            project,
+            branch,
+            path,
+        } => {
+            let source = find(&registry, &project)?.clone();
+            let path = path.unwrap_or_else(|| sibling(&source.path, &branch));
+
+            git::add_worktree(&source.path, &path, &branch)?;
+
+            let added = registry.add(&path, Some(name_for(&source.name, &branch)))?;
+            registry.save()?;
+
+            println!("added {} {}", added.name, added.path.display());
+        }
+        WorktreeAction::Remove { name } => {
+            let project = find(&registry, &name)?.clone();
+
+            git::remove_worktree(&project.path, &project.path)?;
+            registry.remove(&name)?;
+            registry.save()?;
+
+            println!("removed {} {}", project.name, project.path.display());
+        }
+    }
+
+    Ok(())
+}
+
+fn find<'a>(registry: &'a Registry, name: &str) -> Result<&'a Project> {
+    registry
+        .find(name)
+        .with_context(|| format!("no project named {name}"))
+}
+
+fn sibling(repo: &Path, branch: &str) -> PathBuf {
+    let parent = repo.parent().unwrap_or(repo);
+    let base = repo
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or("worktree");
+
+    parent.join(format!("{base}-{}", flatten(branch)))
+}
+
+fn name_for(project: &str, branch: &str) -> String {
+    format!("{project}-{}", flatten(branch))
+}
+
+fn flatten(branch: &str) -> String {
+    branch.replace('/', "-")
 }
 
 fn report(action: AgentAction) -> Result<()> {

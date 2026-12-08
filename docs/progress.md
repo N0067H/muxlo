@@ -588,6 +588,19 @@ Through the real binary with `XDG_CONFIG_HOME` pointed at a scratch directory:
 - no `.pending` file is left behind
 - `muxlo` with no command still opens the workspace
 
+Worktrees, against a throwaway repository on branch `trunk` with a second branch `review`:
+
+- `worktree add demo review` checked out the existing branch beside the project as `demo-review`
+- `worktree add demo feature/resize` created the branch, and the `/` became a `-` in both the directory
+  name and the project name
+- `worktree list demo` printed all three heads with their paths, and `project list` showed the new ones
+- `worktree add demo spike --path <elsewhere>` put it where it was told
+- removing a worktree holding an untracked file failed with git's own message, left the file, and left the
+  project registered
+- removing the main checkout failed the same way, so the project list was untouched
+- removing a clean worktree took both the directory and the project entry
+- a project that is not a repository, and a project name that is not registered, both failed with a message
+
 Earlier, through `examples/screen_dump.rs` on `session` alone:
 
 - `zsh -f -i` drew its prompt, echoed typed input, and ran the command

@@ -182,7 +182,7 @@ touched: Claude Code took `--settings` and Codex took `-c notify=...`.
 - [x] Per-project settings and tab presets
 - [x] Custom key bindings
 - [x] Git status display
-- [ ] Git worktree management
+- [x] Git worktree management
 
 Keys are data now. Every key in Normal mode and its prefixes resolves to a named `Action`, and
 `~/.config/muxlo/keys.toml` adds to or removes from the defaults. Binding an action under a different key
@@ -203,10 +203,18 @@ Done when:
 - [x] The palette runs an action and lists the keys that actually reach it
 - [x] A project with a preset opens with it, and editing the preset changes what opens next time
 - [x] A project in a repository shows its branch, and a dirty one is marked without being opened
+- [x] A worktree added for a branch shows up as its own project, and removing it never discards work
 
 Git state is read by running `git`, on its own thread, every two seconds. A project that is not a
 repository shows nothing rather than an error. We pass `--no-optional-locks` so watching the repository
 never takes the index lock out from under a command the user is running in a tab.
+
+Worktrees exist here for one reason: putting an agent on a branch without disturbing the checkout you are
+in. So `muxlo worktree add <project> <branch>` makes the worktree beside the project, creating the branch
+when it does not exist, and registers it as a project in its own right - after that it is an ordinary
+project with its own tabs and its own branch in the sidebar. `remove` runs `git worktree remove` without
+`--force`, so git refuses to delete a worktree holding changes and the project stays registered. The main
+checkout is safe for the same reason: git will not remove it either.
 
 An unknown key, action or section names itself and muxlo stops before it touches the terminal, so a typo
 costs an error line rather than a mangled screen.
