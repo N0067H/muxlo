@@ -17,9 +17,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
 use crate::agent;
+use crate::app::keymap::{Action, Keymap, Section};
 use crate::client::Client;
 use crate::project::{Project, Registry};
 
+pub mod keymap;
 pub mod layout;
 
 const SIDEBAR_WIDTH: u16 = 20;
@@ -28,18 +30,14 @@ const CHECK: Duration = Duration::from_millis(500);
 const STARTUP_SIZE: TerminalSize = TerminalSize { rows: 24, cols: 80 };
 const UNKNOWN_SIZE: TerminalSize = TerminalSize { rows: 0, cols: 0 };
 
-const NORMAL_HINT: &str = "i insert  h/l tab  j/k project  g goto  space menu  ]a waiting  :q quit";
-const GOTO_HINT: &str = "g  n/p tab  a last used  h/l first/last tab  g/e first/last project";
-const SPACE_HINT: &str = "space  n new tab  q close tab";
-const NEXT_HINT: &str = "]  a next agent waiting";
-const PREVIOUS_HINT: &str = "[  a previous agent waiting";
 const INSERT_HINT: &str = "ctrl+g normal";
 const EMPTY_HINT: &str = "no tabs here - press space n to open one";
 
 pub fn run() -> Result<()> {
+    let mut app = App::new()?;
     let mut terminal = ratatui::try_init().context("could not set up the terminal")?;
 
-    let outcome = App::new().and_then(|mut app| app.run(&mut terminal));
+    let outcome = app.run(&mut terminal);
     let restored = ratatui::try_restore().context("could not restore the terminal");
 
     outcome.and(restored)
@@ -47,6 +45,7 @@ pub fn run() -> Result<()> {
 
 struct App {
     client: Client,
+    keymap: Keymap,
     workspaces: Vec<Workspace>,
     active: usize,
     size: TerminalSize,
@@ -84,7 +83,7 @@ enum Mode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Prefix {
+pub enum Prefix {
     Goto,
     Space,
     Next,
@@ -96,6 +95,7 @@ impl App {
         let registry = Registry::load()?;
         let mut saved = layout::Layout::load()?;
 
+        let keymap = Keymap::load()?;
         let mut client = Client::connect_or_start()?;
         let live = client.sessions()?;
 
@@ -137,6 +137,7 @@ impl App {
 
         let mut app = Self {
             client,
+            keymap,
             workspaces,
             active: start,
             size: STARTUP_SIZE,
@@ -269,24 +270,53 @@ impl App {
     }
 
     fn handle_key(&mut self, key: KeyEvent) {
-        if key.code == KeyCode::Char('g') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            self.mode = match self.mode {
-                Mode::Insert => Mode::Normal(None),
-                Mode::Normal(_) | Mode::Command => Mode::Insert,
-            };
+        if self.keymap.action(Section::Global, key) == Some(Action::ToggleMode) {
+            self.mode = self.mode.toggled();
             self.command.clear();
 
             return;
         }
 
-        match self.mode {
-            Mode::Insert => self.send_key(key),
-            Mode::Normal(None) => self.normal(key),
-            Mode::Normal(Some(Prefix::Goto)) => self.goto(key),
-            Mode::Normal(Some(Prefix::Space)) => self.space(key),
-            Mode::Normal(Some(Prefix::Next)) => self.step_attention(key, 1),
-            Mode::Normal(Some(Prefix::Previous)) => self.step_attention(key, -1),
-            Mode::Command => self.edit_command(key),
+        let section = match self.mode {
+            Mode::Insert => return self.send_key(key),
+            Mode::Command => return self.edit_command(key),
+            Mode::Normal(None) => Section::Normal,
+            Mode::Normal(Some(prefix)) => Section::from(prefix),
+        };
+
+        if section != Section::Normal {
+            self.mode = Mode::Normal(None);
+        }
+
+        if let Some(action) = self.keymap.action(section, key) {
+            self.act(action);
+        }
+    }
+
+    fn act(&mut self, action: Action) {
+        let tabs = self.workspace().tabs.len();
+        let projects = self.workspaces.len();
+
+        match action {
+            Action::ToggleMode => self.mode = self.mode.toggled(),
+            Action::Insert => self.mode = Mode::Insert,
+            Action::Command => self.mode = Mode::Command,
+            Action::Prefix(prefix) => self.mode = Mode::Normal(Some(prefix)),
+            Action::NextTab => self.step_tab(1),
+            Action::PreviousTab => self.step_tab(-1),
+            Action::FirstTab => self.select_tab(0),
+            Action::LastTab => self.select_tab(tabs.saturating_sub(1)),
+            Action::LastUsedTab => self.select_tab(self.workspace().previous),
+            Action::SelectTab(index) => self.select_tab(index),
+            Action::NextProject => self.step_project(1),
+            Action::PreviousProject => self.step_project(-1),
+            Action::FirstProject => self.enter(0),
+            Action::LastProject => self.enter(projects - 1),
+            Action::NewTab => self.open_tab(&default_shell(), Vec::new()),
+            Action::CloseTab => self.close_active_tab(),
+            Action::NextWaiting => self.jump_to_waiting(1),
+            Action::PreviousWaiting => self.jump_to_waiting(-1),
+            Action::Quit => self.quit = true,
         }
     }
 
@@ -307,58 +337,7 @@ impl App {
         self.message = self.client.input(id, bytes).err().map(format_error);
     }
 
-    fn normal(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Char('i') => self.mode = Mode::Insert,
-            KeyCode::Char(':') => self.mode = Mode::Command,
-            KeyCode::Char('g') => self.mode = Mode::Normal(Some(Prefix::Goto)),
-            KeyCode::Char(' ') => self.mode = Mode::Normal(Some(Prefix::Space)),
-            KeyCode::Char(']') => self.mode = Mode::Normal(Some(Prefix::Next)),
-            KeyCode::Char('[') => self.mode = Mode::Normal(Some(Prefix::Previous)),
-            KeyCode::Char('h') | KeyCode::Left => self.step_tab(-1),
-            KeyCode::Char('l') | KeyCode::Right => self.step_tab(1),
-            KeyCode::Char('k') | KeyCode::Up => self.step_project(-1),
-            KeyCode::Char('j') | KeyCode::Down => self.step_project(1),
-            KeyCode::Char(digit @ '1'..='9') => self.select_tab(digit as usize - '1' as usize),
-            _ => {}
-        }
-    }
-
-    fn goto(&mut self, key: KeyEvent) {
-        self.mode = Mode::Normal(None);
-
-        let tabs = self.workspace().tabs.len();
-        let projects = self.workspaces.len();
-
-        match key.code {
-            KeyCode::Char('n') => self.step_tab(1),
-            KeyCode::Char('p') => self.step_tab(-1),
-            KeyCode::Char('a') => self.select_tab(self.workspace().previous),
-            KeyCode::Char('h') => self.select_tab(0),
-            KeyCode::Char('l') => self.select_tab(tabs.saturating_sub(1)),
-            KeyCode::Char('g') => self.enter(0),
-            KeyCode::Char('e') => self.enter(projects - 1),
-            _ => {}
-        }
-    }
-
-    fn space(&mut self, key: KeyEvent) {
-        self.mode = Mode::Normal(None);
-
-        match key.code {
-            KeyCode::Char('n') => self.open_tab(&default_shell(), Vec::new()),
-            KeyCode::Char('q') => self.close_active_tab(),
-            _ => {}
-        }
-    }
-
-    fn step_attention(&mut self, key: KeyEvent, step: isize) {
-        self.mode = Mode::Normal(None);
-
-        if key.code != KeyCode::Char('a') {
-            return;
-        }
-
+    fn jump_to_waiting(&mut self, step: isize) {
         match attention(&self.workspaces, self.active, step) {
             Some((workspace, tab)) => {
                 self.enter(workspace);
@@ -621,6 +600,14 @@ impl App {
         }
     }
 
+    fn hint(&self) -> String {
+        match self.mode {
+            Mode::Insert => INSERT_HINT.to_string(),
+            Mode::Normal(None) | Mode::Command => self.keymap.hint(Section::Normal),
+            Mode::Normal(Some(prefix)) => self.keymap.hint(Section::from(prefix)),
+        }
+    }
+
     fn render_status(&self, frame: &mut Frame, area: Rect) {
         let badge = badge(self.mode);
 
@@ -655,10 +642,7 @@ impl App {
             None => format!(" {}  no tabs  ", workspace.project.name),
         };
 
-        let trailing = self
-            .message
-            .clone()
-            .unwrap_or_else(|| self.mode.hint().to_string());
+        let trailing = self.message.clone().unwrap_or_else(|| self.hint());
 
         let line = Line::from(vec![
             badge,
@@ -726,21 +710,17 @@ impl Tab {
 }
 
 impl Mode {
+    fn toggled(self) -> Self {
+        match self {
+            Mode::Insert => Mode::Normal(None),
+            Mode::Normal(_) | Mode::Command => Mode::Insert,
+        }
+    }
+
     fn label(self) -> (&'static str, Color) {
         match self {
             Mode::Normal(_) | Mode::Command => ("NOR", Color::Cyan),
             Mode::Insert => ("INS", Color::Green),
-        }
-    }
-
-    fn hint(self) -> &'static str {
-        match self {
-            Mode::Normal(None) | Mode::Command => NORMAL_HINT,
-            Mode::Normal(Some(Prefix::Goto)) => GOTO_HINT,
-            Mode::Normal(Some(Prefix::Space)) => SPACE_HINT,
-            Mode::Normal(Some(Prefix::Next)) => NEXT_HINT,
-            Mode::Normal(Some(Prefix::Previous)) => PREVIOUS_HINT,
-            Mode::Insert => INSERT_HINT,
         }
     }
 }

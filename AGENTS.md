@@ -95,6 +95,7 @@ crates/muxlo/            the client
   config.rs              read and write ~/.config/muxlo
   project.rs             add, list, and switch projects
   app.rs                 TUI state, input modes, drawing
+  app/keymap.rs          keys to named actions, and the user's overrides
   app/layout.rs          the saved tab layout
 ```
 

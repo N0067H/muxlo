@@ -174,9 +174,20 @@ touched: Claude Code took `--settings` and Codex took `-c notify=...`.
 
 - [ ] Command palette
 - [ ] Per-project settings and tab presets
-- [ ] Custom key bindings
+- [x] Custom key bindings
 - [ ] Git status display
 - [ ] Git worktree management
+
+Keys are data now. Every key in Normal mode and its prefixes resolves to a named `Action`, and
+`~/.config/muxlo/keys.toml` adds to or removes from the defaults. Binding an action under a different key
+also changes what the status line advertises, so the hint can no longer describe keys that are not bound.
+
+Done when:
+- [ ] A rebound key works and the interface tells you about it rather than the default
+- [ ] A keys file we cannot read is reported with the offending key or action named
+
+The second one is already true: an unknown key, action or section names itself and muxlo stops before it
+touches the terminal, so a typo costs an error line rather than a mangled screen.
 
 ---
 

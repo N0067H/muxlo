@@ -8,7 +8,10 @@ M2 - Workspace TUI is done. `muxlo` now starts a real interface: a sidebar with 
 session's screen in the main pane, and a status line. Tabs open, switch, and close with the keyboard alone.
 
 M5 - Agent Integration is done. Claude Code and Codex both report their own state through their own
-official interface, the sidebar marks which session wants you, and `]a` jumps to it. M6 is next.
+official interface, the sidebar marks which session wants you, and `]a` jumps to it.
+
+M6 - Developer Experience has started. Keys are data: every binding resolves to a named action and
+`keys.toml` overrides the defaults. The command palette is next, and it falls out of the same action list.
 
 ## What is really in the repo
 
@@ -35,6 +38,7 @@ crates/muxlo/               the client
   src/project.rs            Project, Registry - the project list
   src/agent.rs              reads each agent's own event shape into one state
   src/app.rs                TUI state, input modes, key encoding, drawing
+  src/app/keymap.rs         keys to named actions, and the user's overrides
   src/app/layout.rs         the tab layout written to ~/.config/muxlo/layout.toml
 
 .github/workflows/ci.yml
@@ -63,6 +67,7 @@ Crossterm comes in through `ratatui::crossterm`, so there is only one crossterm 
 - Gave `app` one workspace per project, with a split sidebar, project switching, and a saved tab layout
 - Split the repo into three crates and moved pty ownership into `muxlod`, leaving the TUI a client
 - Added `agent`: both agents' official event interfaces, the state on each tab, and the attention jump
+- Turned the keymap into data: named actions, `keys.toml` overrides, and hints generated from the bindings
 
 ## How a session is put together
 
@@ -304,6 +309,44 @@ exits, so agent state rides along on a request that was already being made.
 `muxlo agent setup` prints the exact configuration each agent needs. It prints rather than writes: editing
 `~/.claude/settings.json` or `~/.codex/config.toml` is the user's call, not ours.
 
+## Keys are data
+
+Every key muxlo handles itself resolves to a named `Action` through a `Keymap`, looked up by
+`(Section, Key)`. Sections are `global`, `normal`, and one per prefix: `goto`, `space`, `next`, `previous`.
+`Key` is a code plus modifiers, with shift dropped on a character because the character already carries it,
+so `A` and `shift+a` are the same key.
+
+`~/.config/muxlo/keys.toml` layers over the defaults:
+
+```toml
+[global]
+"ctrl+b" = "toggle-mode"
+
+[normal]
+"i" = "none"
+"w" = "insert"
+
+[space]
+"t" = "new-tab"
+```
+
+Overrides are additive, the way Helix does it: binding `w` to insert leaves `i` inserting too. `none`
+removes a binding, which is the only way to take a default away.
+
+Action names are the same strings the code matches on, so the file reads like the thing it configures.
+`select-tab-1` through `select-tab-9` are parsed rather than enumerated, and they count from one in the
+file while the code counts from zero.
+
+The status line is generated from the keymap rather than written out. A hint that named a key by hand would
+start lying the first time somebody rebound it; now rebinding `new-tab` to `t` changes the space menu to
+read `t new tab`, and unbinding something drops it from the line. Normal mode shows a curated summary,
+with opposite pairs collapsed to `h/l tab`, and the prefix menus show everything they hold. When an action
+has several keys, the shortest name wins, so the hint says `j` rather than `down`.
+
+`App::new` now runs before the terminal is touched. Loading the project list, the layout and the keymap can
+all fail on something the user wrote, and those errors are worth reading on a normal screen rather than
+after a flash of the alternate one.
+
 ## The interface
 
 The sidebar marks a tab with a letter and a colour: `~` working in blue, `!` waiting in yellow, `+` done in
@@ -313,7 +356,8 @@ previous of a category on `]` and `[`, and an agent that needs you is exactly th
 
 ## Next
 
-M6 - Developer Experience. Command palette, per-project settings and tab presets, custom key bindings, and
+M6, rest of it. The command palette comes next and is mostly already paid for: the action list, their
+names and the key each one sits on are all in `keymap`. Then per-project settings and tab presets, then
 the Git work.
 
 ## Things to keep in mind
@@ -333,8 +377,9 @@ the Git work.
 ## Checks we ran
 
 `cargo +nightly fmt`, `cargo clippy -- -D warnings`, and `cargo test` all pass.
-Forty-four tests: ten on `session`, fourteen on `app`, six on `project`, five on `agent`, four on `frame`,
-three on `app::layout`, plus the descriptor and child-process check that runs in its own process.
+Fifty-four tests: fifteen on `app`, ten on `session`, ten on `app::keymap`, six on `project`, five on
+`agent`, four on `frame`, three on `app::layout`, plus the descriptor and child-process check that runs in
+its own process.
 
 The `app` tests no longer spawn shells. Tab bookkeeping moved onto `Workspace`, so selecting, stepping and
 closing are tested against plain values with no daemon in the way. What they used to cover through real
@@ -355,6 +400,16 @@ Through a pty harness that reads the bytes muxlo writes:
 - colored and bold output reaches the outer terminal as `SGR` (`1`, `38;5;1`, `48;5;2`)
 - on `q` the alternate screen is left and `stty` reports `icanon echo` again
 - a build that panics right after `ratatui::try_init` also leaves the alternate screen and raw mode off
+
+With a `keys.toml` on disk, through the real binary:
+
+- the default status line reads `i insert  h/l tab  j/k project  g goto  space menu  ] waiting  : command`
+- rebinding `ctrl+b` to `toggle-mode`, `w` to `insert` and `t` to `new-tab`, with `i` and `n` set to
+  `none`, makes the line read `w insert` and the space menu read `t new tab  q close tab`
+- `ctrl+b` then `w` then `echo W` ran the command, so the rebound keys do the work and not just the hint
+- an unknown key, action or section stops muxlo before it touches the terminal and names the offender:
+  `zz is not a key`, `teleport is not an action`, `mystery is not a key section`,
+  `tabs are numbered from one`
 
 With the real agents, each running inside a muxlo session:
 
