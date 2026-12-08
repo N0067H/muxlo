@@ -10,8 +10,9 @@ session's screen in the main pane, and a status line. Tabs open, switch, and clo
 M5 - Agent Integration is done. Claude Code and Codex both report their own state through their own
 official interface, the sidebar marks which session wants you, and `]a` jumps to it.
 
-M6 - Developer Experience has started. Keys are data: every binding resolves to a named action and
-`keys.toml` overrides the defaults. The command palette is next, and it falls out of the same action list.
+M6 - Developer Experience is under way. Keys are data: every binding resolves to a named action,
+`keys.toml` overrides the defaults, and the palette is that same action list with a filter over it.
+Per-project settings and the Git work are what remain.
 
 ## What is really in the repo
 
@@ -68,6 +69,7 @@ Crossterm comes in through `ratatui::crossterm`, so there is only one crossterm 
 - Split the repo into three crates and moved pty ownership into `muxlod`, leaving the TUI a client
 - Added `agent`: both agents' official event interfaces, the state on each tab, and the attention jump
 - Turned the keymap into data: named actions, `keys.toml` overrides, and hints generated from the bindings
+- Added the command palette on `space ?`, built from the same action list
 
 ## How a session is put together
 
@@ -343,6 +345,22 @@ read `t new tab`, and unbinding something drops it from the line. Normal mode sh
 with opposite pairs collapsed to `h/l tab`, and the prefix menus show everything they hold. When an action
 has several keys, the shortest name wins, so the hint says `j` rather than `down`.
 
+## The command palette
+
+`space ?` opens a list of every action that takes no argument, each with the key sequence that reaches it.
+Typing filters on the label, up and down or `ctrl+p` and `ctrl+n` move, enter runs, escape cancels.
+
+It is the same `ORDER` list the hints come from, so there is one place that knows what muxlo can do. The
+key column is built by walking back to the prefix: an action bound under `goto` shows `g a`, one under the
+space menu shows `space n`. Rebind the prefix and the palette says the new sequence, because it asks the
+keymap rather than carrying its own copy.
+
+An action nobody has bound is left out — the palette lists ways to do things, not a catalogue of things
+that cannot currently be done. `quit` is the one that falls out today, since quitting is `:q`.
+
+Commands that take an argument stay on the command line. `:new vim -u NONE` and `:project notes` have no
+place in a list of fixed choices, and inventing an argument prompt for them is a different feature.
+
 `App::new` now runs before the terminal is touched. Loading the project list, the layout and the keymap can
 all fail on something the user wrote, and those errors are worth reading on a normal screen rather than
 after a flash of the alternate one.
@@ -377,7 +395,7 @@ the Git work.
 ## Checks we ran
 
 `cargo +nightly fmt`, `cargo clippy -- -D warnings`, and `cargo test` all pass.
-Fifty-four tests: fifteen on `app`, ten on `session`, ten on `app::keymap`, six on `project`, five on
+Fifty-eight tests: sixteen on `app`, thirteen on `app::keymap`, ten on `session`, six on `project`, five on
 `agent`, four on `frame`, three on `app::layout`, plus the descriptor and child-process check that runs in
 its own process.
 
@@ -400,6 +418,16 @@ Through a pty harness that reads the bytes muxlo writes:
 - colored and bold output reaches the outer terminal as `SGR` (`1`, `38;5;1`, `48;5;2`)
 - on `q` the alternate screen is left and `stty` reports `icanon echo` again
 - a build that panics right after `ratatui::try_init` also leaves the alternate screen and raw mode off
+
+With the palette open, through the real binary:
+
+- `space ?` lists every bound action with its full sequence: `i insert`, `g a last used tab`,
+  `space n new tab`, `] a next waiting`, `ctrl+g normal`
+- typing `project` narrows it to the four project actions, and `zzz` leaves `nothing matches`
+- the selected row is drawn in reverse video
+- filtering to `new` and pressing enter opened a second tab
+- three downs and enter ran `last project` and the sidebar moved to `beta`; `ctrl+n` moves the same way
+  and escape leaves without running anything
 
 With a `keys.toml` on disk, through the real binary:
 

@@ -14,10 +14,10 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
 use crate::agent;
-use crate::app::keymap::{Action, Keymap, Section};
+use crate::app::keymap::{Action, Choice, Keymap, Section};
 use crate::client::Client;
 use crate::project::{Project, Registry};
 
@@ -32,6 +32,7 @@ const UNKNOWN_SIZE: TerminalSize = TerminalSize { rows: 0, cols: 0 };
 
 const INSERT_HINT: &str = "ctrl+g normal";
 const EMPTY_HINT: &str = "no tabs here - press space n to open one";
+const PALETTE_HINT: &str = "enter run  esc cancel  up/down choose";
 
 pub fn run() -> Result<()> {
     let mut app = App::new()?;
@@ -54,6 +55,7 @@ struct App {
     checked: Instant,
     mode: Mode,
     command: String,
+    palette: Palette,
     message: Option<String>,
     quit: bool,
 }
@@ -80,6 +82,13 @@ enum Mode {
     Normal(Option<Prefix>),
     Insert,
     Command,
+    Palette,
+}
+
+#[derive(Debug, Default)]
+struct Palette {
+    filter: String,
+    choice: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +155,7 @@ impl App {
             checked: Instant::now(),
             mode: Mode::Insert,
             command: String::new(),
+            palette: Palette::default(),
             message: None,
             quit: false,
         };
@@ -280,6 +290,7 @@ impl App {
         let section = match self.mode {
             Mode::Insert => return self.send_key(key),
             Mode::Command => return self.edit_command(key),
+            Mode::Palette => return self.edit_palette(key),
             Mode::Normal(None) => Section::Normal,
             Mode::Normal(Some(prefix)) => Section::from(prefix),
         };
@@ -301,6 +312,7 @@ impl App {
             Action::ToggleMode => self.mode = self.mode.toggled(),
             Action::Insert => self.mode = Mode::Insert,
             Action::Command => self.mode = Mode::Command,
+            Action::Palette => self.open_palette(),
             Action::Prefix(prefix) => self.mode = Mode::Normal(Some(prefix)),
             Action::NextTab => self.step_tab(1),
             Action::PreviousTab => self.step_tab(-1),
@@ -345,6 +357,51 @@ impl App {
             }
             None => self.message = Some("no agent is waiting".to_string()),
         }
+    }
+
+    fn open_palette(&mut self) {
+        self.palette = Palette::default();
+        self.mode = Mode::Palette;
+    }
+
+    fn edit_palette(&mut self, key: KeyEvent) {
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        let choices = self.choices();
+
+        match key.code {
+            KeyCode::Esc => self.mode = Mode::Normal(None),
+            KeyCode::Enter => {
+                let chosen = choices.get(self.palette.choice).map(|choice| choice.action);
+                self.mode = Mode::Normal(None);
+
+                if let Some(action) = chosen {
+                    self.act(action);
+                }
+            }
+            KeyCode::Backspace => {
+                self.palette.filter.pop();
+                self.palette.choice = 0;
+            }
+            KeyCode::Up => self.palette.choice = self.palette.choice.saturating_sub(1),
+            KeyCode::Char('p') if control => {
+                self.palette.choice = self.palette.choice.saturating_sub(1);
+            }
+            KeyCode::Down => self.step_choice(choices.len()),
+            KeyCode::Char('n') if control => self.step_choice(choices.len()),
+            KeyCode::Char(character) if !control => {
+                self.palette.filter.push(character);
+                self.palette.choice = 0;
+            }
+            _ => {}
+        }
+    }
+
+    fn step_choice(&mut self, choices: usize) {
+        self.palette.choice = (self.palette.choice + 1).min(choices.saturating_sub(1));
+    }
+
+    fn choices(&self) -> Vec<Choice> {
+        matching(self.keymap.palette(), &self.palette.filter)
     }
 
     fn edit_command(&mut self, key: KeyEvent) {
@@ -537,6 +594,10 @@ impl App {
         self.render_sidebar(frame, panes.sidebar);
         self.render_grid(frame, panes.grid);
         self.render_status(frame, panes.status);
+
+        if self.mode == Mode::Palette {
+            self.render_palette(frame, panes.grid);
+        }
     }
 
     fn render_sidebar(&self, frame: &mut Frame, area: Rect) {
@@ -603,9 +664,58 @@ impl App {
     fn hint(&self) -> String {
         match self.mode {
             Mode::Insert => INSERT_HINT.to_string(),
+            Mode::Palette => PALETTE_HINT.to_string(),
             Mode::Normal(None) | Mode::Command => self.keymap.hint(Section::Normal),
             Mode::Normal(Some(prefix)) => self.keymap.hint(Section::from(prefix)),
         }
+    }
+
+    fn render_palette(&self, frame: &mut Frame, area: Rect) {
+        let block = Block::bordered().title(format!(" > {} ", self.palette.filter));
+        let inner = block.inner(area);
+
+        frame.render_widget(Clear, area);
+        frame.render_widget(block, area);
+
+        let choices = self.choices();
+        let rows = inner.height as usize;
+
+        if choices.is_empty() || rows == 0 {
+            let empty = Paragraph::new("nothing matches").style(dim());
+
+            frame.render_widget(empty, inner);
+
+            return;
+        }
+
+        let width = choices
+            .iter()
+            .map(|choice| choice.keys.chars().count())
+            .max()
+            .unwrap_or(0);
+
+        let first = self.palette.choice.saturating_sub(rows.saturating_sub(1));
+
+        let lines: Vec<Line> = choices
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(rows)
+            .map(|(index, choice)| {
+                let text = format!(" {:width$}  {}", choice.keys, choice.label);
+
+                match index == self.palette.choice {
+                    true => Line::styled(text, Style::new().add_modifier(Modifier::REVERSED)),
+                    false => Line::raw(text),
+                }
+            })
+            .collect();
+
+        frame.render_widget(Paragraph::new(lines), inner);
+        frame.set_cursor_position(Position::new(
+            area.x + 4 + self.palette.filter.chars().count() as u16,
+            area.y,
+        ));
     }
 
     fn render_status(&self, frame: &mut Frame, area: Rect) {
@@ -713,13 +823,13 @@ impl Mode {
     fn toggled(self) -> Self {
         match self {
             Mode::Insert => Mode::Normal(None),
-            Mode::Normal(_) | Mode::Command => Mode::Insert,
+            Mode::Normal(_) | Mode::Command | Mode::Palette => Mode::Insert,
         }
     }
 
     fn label(self) -> (&'static str, Color) {
         match self {
-            Mode::Normal(_) | Mode::Command => ("NOR", Color::Cyan),
+            Mode::Normal(_) | Mode::Command | Mode::Palette => ("NOR", Color::Cyan),
             Mode::Insert => ("INS", Color::Green),
         }
     }
@@ -769,6 +879,19 @@ fn tab_entry(label: &str, active: bool, agent: Option<AgentState>) -> Line<'stat
     }
 
     line
+}
+
+fn matching(choices: Vec<Choice>, filter: &str) -> Vec<Choice> {
+    let wanted = filter.to_lowercase();
+
+    choices
+        .into_iter()
+        .filter(|choice| choice.label.to_lowercase().contains(&wanted))
+        .collect()
+}
+
+fn dim() -> Style {
+    Style::new().add_modifier(Modifier::DIM)
 }
 
 fn badge_of(state: AgentState) -> (char, Color) {
@@ -1112,6 +1235,30 @@ mod tests {
         assert_eq!(saved.active.as_deref(), Some("one"));
         assert_eq!(saved.workspaces[0].tabs.len(), 2);
         assert_eq!(saved.workspaces[1].tabs[0].program, "vim");
+    }
+
+    #[test]
+    fn the_palette_filter_matches_the_label_in_any_case() {
+        let choices = Keymap::default().palette();
+
+        let labels = |filter: &str| {
+            matching(choices.clone(), filter)
+                .into_iter()
+                .map(|choice| choice.label)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            labels("PROJECT"),
+            vec![
+                "next project",
+                "previous project",
+                "first project",
+                "last project"
+            ]
+        );
+        assert_eq!(labels("waiting"), vec!["next waiting", "previous waiting"]);
+        assert!(labels("teleport").is_empty());
     }
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> Vec<u8> {

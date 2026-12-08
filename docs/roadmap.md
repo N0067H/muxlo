@@ -172,7 +172,7 @@ touched: Claude Code took `--settings` and Codex took `-c notify=...`.
 
 ## M6 - Developer Experience
 
-- [ ] Command palette
+- [x] Command palette
 - [ ] Per-project settings and tab presets
 - [x] Custom key bindings
 - [ ] Git status display
@@ -180,14 +180,20 @@ touched: Claude Code took `--settings` and Codex took `-c notify=...`.
 
 Keys are data now. Every key in Normal mode and its prefixes resolves to a named `Action`, and
 `~/.config/muxlo/keys.toml` adds to or removes from the defaults. Binding an action under a different key
-also changes what the status line advertises, so the hint can no longer describe keys that are not bound.
+also changes what the status line advertises and what the palette lists, so neither can describe a key that
+is not bound.
+
+The palette is the same action list with a filter over it. `space ?` opens it, typing narrows it, and it
+shows the whole key sequence for each action, so it doubles as the reference the one-line hint cannot be.
+It only covers actions that take no argument; `:new vim` and `:project notes` still want the command line.
 
 Done when:
-- [ ] A rebound key works and the interface tells you about it rather than the default
-- [ ] A keys file we cannot read is reported with the offending key or action named
+- [x] A rebound key works and the interface tells you about it rather than the default
+- [x] A keys file we cannot read is reported with the offending key or action named
+- [x] The palette runs an action and lists the keys that actually reach it
 
-The second one is already true: an unknown key, action or section names itself and muxlo stops before it
-touches the terminal, so a typo costs an error line rather than a mangled screen.
+An unknown key, action or section names itself and muxlo stops before it touches the terminal, so a typo
+costs an error line rather than a mangled screen.
 
 ---
 

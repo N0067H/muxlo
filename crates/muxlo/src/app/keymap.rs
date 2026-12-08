@@ -17,6 +17,7 @@ pub enum Action {
     ToggleMode,
     Insert,
     Command,
+    Palette,
     Prefix(Prefix),
     NextTab,
     PreviousTab,
@@ -82,6 +83,50 @@ impl Keymap {
 
     pub fn action(&self, section: Section, key: KeyEvent) -> Option<Action> {
         self.bindings.get(&(section, Key::from(key))).copied()
+    }
+
+    pub fn palette(&self) -> Vec<Choice> {
+        ORDER
+            .iter()
+            .filter(|action| !matches!(action, Action::Palette))
+            .filter_map(|action| {
+                let (section, key) = self.anywhere(*action)?;
+
+                Some(Choice {
+                    action: *action,
+                    label: action.label(),
+                    keys: self.sequence(section, key),
+                })
+            })
+            .collect()
+    }
+
+    fn anywhere(&self, action: Action) -> Option<(Section, Key)> {
+        [
+            Section::Normal,
+            Section::Goto,
+            Section::Space,
+            Section::Next,
+            Section::Previous,
+            Section::Global,
+        ]
+        .into_iter()
+        .find_map(|section| Some((section, self.key(section, action)?)))
+    }
+
+    fn sequence(&self, section: Section, key: Key) -> String {
+        let opener = match section {
+            Section::Normal | Section::Global => None,
+            Section::Goto => self.key(Section::Normal, Action::Prefix(Prefix::Goto)),
+            Section::Space => self.key(Section::Normal, Action::Prefix(Prefix::Space)),
+            Section::Next => self.key(Section::Normal, Action::Prefix(Prefix::Next)),
+            Section::Previous => self.key(Section::Normal, Action::Prefix(Prefix::Previous)),
+        };
+
+        match opener {
+            Some(opener) => format!("{opener} {key}"),
+            None => format!("{key}"),
+        }
     }
 
     pub fn hint(&self, section: Section) -> String {
@@ -245,6 +290,7 @@ impl FromStr for Action {
             "toggle-mode" => Ok(Action::ToggleMode),
             "insert" => Ok(Action::Insert),
             "command" => Ok(Action::Command),
+            "palette" => Ok(Action::Palette),
             "goto" => Ok(Action::Prefix(Prefix::Goto)),
             "space" => Ok(Action::Prefix(Prefix::Space)),
             "next" => Ok(Action::Prefix(Prefix::Next)),
@@ -274,6 +320,7 @@ impl Action {
             Action::ToggleMode => "normal",
             Action::Insert => "insert",
             Action::Command => "command",
+            Action::Palette => "command palette",
             Action::Prefix(Prefix::Goto) => "goto",
             Action::Prefix(Prefix::Space) => "menu",
             Action::Prefix(Prefix::Next) => "next",
@@ -321,6 +368,13 @@ impl Display for Key {
 #[derive(Debug, Default, Deserialize)]
 struct Overrides(HashMap<String, HashMap<String, String>>);
 
+#[derive(Debug, Clone)]
+pub struct Choice {
+    pub action: Action,
+    pub label: &'static str,
+    pub keys: String,
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Entry {
     One(Action, &'static str),
@@ -354,6 +408,7 @@ const ORDER: &[Action] = &[
     Action::CloseTab,
     Action::NextWaiting,
     Action::PreviousWaiting,
+    Action::Palette,
     Action::Quit,
 ];
 
@@ -419,6 +474,7 @@ const DEFAULTS: &[(Section, &str, Action)] = &[
     (Section::Goto, "e", Action::LastProject),
     (Section::Space, "n", Action::NewTab),
     (Section::Space, "q", Action::CloseTab),
+    (Section::Space, "?", Action::Palette),
     (Section::Next, "a", Action::NextWaiting),
     (Section::Previous, "a", Action::PreviousWaiting),
 ];
@@ -502,7 +558,10 @@ mod tests {
     fn the_hint_reads_back_the_keys_that_are_actually_bound() {
         let keymap = Keymap::default();
 
-        assert_eq!(keymap.hint(Section::Space), "n new tab  q close tab");
+        assert_eq!(
+            keymap.hint(Section::Space),
+            "n new tab  q close tab  ? command palette"
+        );
         assert_eq!(keymap.hint(Section::Next), "a next waiting");
         assert_eq!(
             keymap.hint(Section::Normal),
@@ -518,7 +577,10 @@ mod tests {
             .bindings
             .remove(&(Section::Space, "n".parse().expect("it should parse")));
 
-        assert_eq!(keymap.hint(Section::Space), "q close tab");
+        assert_eq!(
+            keymap.hint(Section::Space),
+            "q close tab  ? command palette"
+        );
     }
 
     #[test]
@@ -533,7 +595,66 @@ mod tests {
             .bindings
             .insert((Section::Space, key), Action::NewTab);
 
-        assert_eq!(keymap.hint(Section::Space), "w new tab  q close tab");
+        assert_eq!(
+            keymap.hint(Section::Space),
+            "w new tab  q close tab  ? command palette"
+        );
+    }
+
+    #[test]
+    fn the_palette_spells_out_the_whole_key_sequence() {
+        let keymap = Keymap::default();
+        let choices = keymap.palette();
+
+        let keys = |action| {
+            choices
+                .iter()
+                .find(|choice| choice.action == action)
+                .map(|choice| choice.keys.as_str())
+        };
+
+        assert_eq!(keys(Action::Insert), Some("i"));
+        assert_eq!(keys(Action::LastUsedTab), Some("g a"));
+        assert_eq!(keys(Action::NewTab), Some("space n"));
+        assert_eq!(keys(Action::NextWaiting), Some("] a"));
+        assert_eq!(keys(Action::ToggleMode), Some("ctrl+g"));
+    }
+
+    #[test]
+    fn the_palette_leaves_out_itself_and_anything_unbound() {
+        let keymap = Keymap::default();
+        let choices = keymap.palette();
+
+        assert!(
+            !choices
+                .iter()
+                .any(|choice| choice.action == Action::Palette)
+        );
+        assert!(!choices.iter().any(|choice| choice.action == Action::Quit));
+    }
+
+    #[test]
+    fn the_palette_follows_a_rebind() {
+        let mut keymap = Keymap::default();
+        keymap.bindings.insert(
+            (Section::Normal, "g".parse().expect("it should parse")),
+            Action::Prefix(Prefix::Goto),
+        );
+        keymap.bindings.insert(
+            (Section::Normal, "m".parse().expect("it should parse")),
+            Action::Prefix(Prefix::Goto),
+        );
+        keymap
+            .bindings
+            .remove(&(Section::Normal, "g".parse().expect("it should parse")));
+
+        let choices = keymap.palette();
+        let goto = choices
+            .iter()
+            .find(|choice| choice.action == Action::LastUsedTab)
+            .expect("goto last used should be listed");
+
+        assert_eq!(goto.keys, "m a");
     }
 
     fn normal(key: &str) -> Option<Action> {
