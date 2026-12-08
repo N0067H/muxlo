@@ -19,6 +19,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use crate::agent;
 use crate::app::keymap::{Action, Choice, Keymap, Section};
 use crate::client::Client;
+use crate::git::Watcher;
 use crate::project::{self, Project, Registry};
 
 pub mod keymap;
@@ -47,6 +48,7 @@ pub fn run() -> Result<()> {
 struct App {
     client: Client,
     keymap: Keymap,
+    git: Watcher,
     workspaces: Vec<Workspace>,
     active: usize,
     size: TerminalSize,
@@ -136,6 +138,13 @@ impl App {
             })
             .collect();
 
+        let git = Watcher::watch(
+            workspaces
+                .iter()
+                .map(|workspace| workspace.project.path.clone())
+                .collect(),
+        );
+
         let start = saved
             .active
             .and_then(|name| position(&workspaces, &name))
@@ -144,6 +153,7 @@ impl App {
         let mut app = Self {
             client,
             keymap,
+            git,
             workspaces,
             active: start,
             size: STARTUP_SIZE,
@@ -604,7 +614,17 @@ impl App {
         let mut lines = vec![section("PROJECTS")];
 
         for (index, workspace) in self.workspaces.iter().enumerate() {
-            lines.push(entry(&workspace.project.name, index == self.active));
+            let dirty = self
+                .git
+                .status(&workspace.project.path)
+                .is_some_and(|status| status.dirty);
+
+            let label = match dirty {
+                true => format!("{} *", workspace.project.name),
+                false => workspace.project.name.clone(),
+            };
+
+            lines.push(entry(&label, index == self.active));
         }
 
         lines.push(Line::raw(""));
@@ -734,9 +754,14 @@ impl App {
 
         let workspace = self.workspace();
 
+        let head = self
+            .git
+            .status(&workspace.project.path)
+            .map_or_else(String::new, |status| format!(" {}", status.head));
+
         let position = match workspace.tabs.get(workspace.active) {
             Some(tab) => format!(
-                " {}  {}/{} {}{}  ",
+                " {}{head}  {}/{} {}{}  ",
                 workspace.project.name,
                 workspace.active + 1,
                 workspace.tabs.len(),
@@ -744,7 +769,7 @@ impl App {
                 tab.agent
                     .map_or_else(String::new, |state| format!(" [{}]", agent::name(state)))
             ),
-            None => format!(" {}  no tabs  ", workspace.project.name),
+            None => format!(" {}{head}  no tabs  ", workspace.project.name),
         };
 
         let trailing = self.message.clone().unwrap_or_else(|| self.hint());

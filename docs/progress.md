@@ -11,7 +11,8 @@ M5 - Agent Integration is done. Claude Code and Codex both report their own stat
 official interface, the sidebar marks which session wants you, and `]a` jumps to it.
 
 M6 - Developer Experience is under way. Keys are data, the palette is that same action list with a filter
-over it, and a project now says what it opens with. The Git work is what remains.
+over it, a project says what it opens with, and the sidebar shows which repositories are dirty. Worktree
+management is what remains.
 
 ## What is really in the repo
 
@@ -37,6 +38,7 @@ crates/muxlo/               the client
   src/config.rs             read and write ~/.config/muxlo
   src/project.rs            Project, Registry - the project list
   src/agent.rs              reads each agent's own event shape into one state
+  src/git.rs                branch and dirty state, read by running git
   src/app.rs                TUI state, input modes, key encoding, drawing
   src/app/keymap.rs         keys to named actions, and the user's overrides
   src/app/layout.rs         the tab layout written to ~/.config/muxlo/layout.toml
@@ -70,6 +72,7 @@ Crossterm comes in through `ratatui::crossterm`, so there is only one crossterm 
 - Turned the keymap into data: named actions, `keys.toml` overrides, and hints generated from the bindings
 - Added the command palette on `space ?`, built from the same action list
 - Gave projects a tab preset and took the tab list out of `layout.toml`
+- Added the Git status display: branch in the status line, a mark in the sidebar
 
 ## How a session is put together
 
@@ -393,6 +396,24 @@ purely to write them back, and the compiler pointed that out the moment nothing 
 An older `layout.toml` with `[[workspace.tab]]` entries still parses — serde ignores what it does not
 know — so upgrading costs nothing and the stale tabs simply stop being read.
 
+## Git state
+
+A thread runs `git --no-optional-locks status --porcelain=v2 --branch` in each project directory every two
+seconds and drops the result in a map the interface reads while drawing. The sidebar marks a dirty project
+with a `*`, and the status line names the branch of the one you are in.
+
+We run `git` rather than linking a library. The question is small, the answer is one command, and `git`
+already knows about the user's config, their ignore rules, and their submodules in a way we would otherwise
+have to reimplement. `--no-optional-locks` matters: `git status` normally refreshes the index, and a
+background watcher doing that every two seconds would fight the command the user is running in a tab.
+
+The parse is deliberately crude. Any line that is not a `#` header means dirty, so a staged change, an
+unstaged one and an untracked file all count the same. A project that is not a repository, or a machine
+with no `git`, shows nothing rather than an error. A detached head shows the short commit instead of a
+branch name.
+
+It reads and never writes. Nothing here can touch the user's repository.
+
 ## The command palette
 
 `space ?` opens a list of every action that takes no argument, each with the key sequence that reaches it.
@@ -443,9 +464,9 @@ the Git work.
 ## Checks we ran
 
 `cargo +nightly fmt`, `cargo clippy -- -D warnings`, and `cargo test` all pass.
-Sixty-one tests: sixteen on `app`, thirteen on `app::keymap`, ten on `session`, eight on `project`, five on
-`agent`, four on `frame`, four on `app::layout`, plus the descriptor and child-process check that runs in
-its own process.
+Sixty-six tests: sixteen on `app`, thirteen on `app::keymap`, ten on `session`, eight on `project`, five on
+`agent`, five on `git`, four on `frame`, four on `app::layout`, plus the descriptor and child-process check
+that runs in its own process.
 
 The `app` tests no longer spawn shells. Tab bookkeeping moved onto `Workspace`, so selecting, stepping and
 closing are tested against plain values with no daemon in the way. What they used to cover through real
@@ -466,6 +487,12 @@ Through a pty harness that reads the bytes muxlo writes:
 - colored and bold output reaches the outer terminal as `SGR` (`1`, `38;5;1`, `48;5;2`)
 - on `q` the alternate screen is left and `stty` reports `icanon echo` again
 - a build that panics right after `ratatui::try_init` also leaves the alternate screen and raw mode off
+
+With three projects - a clean repository, a dirty one, and a plain directory:
+
+- the sidebar reads `clean`, `dirty *`, `plain`
+- the status line reads `clean trunk` and `dirty trunk`, and shows no branch at all for `plain`
+- writing a new file into the clean one while muxlo was running flipped it to `clean *` on its own
 
 With a tab preset in `projects.toml`, through the real binary:
 

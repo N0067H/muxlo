@@ -181,7 +181,7 @@ touched: Claude Code took `--settings` and Codex took `-c notify=...`.
 - [x] Command palette
 - [x] Per-project settings and tab presets
 - [x] Custom key bindings
-- [ ] Git status display
+- [x] Git status display
 - [ ] Git worktree management
 
 Keys are data now. Every key in Normal mode and its prefixes resolves to a named `Action`, and
@@ -202,6 +202,11 @@ Done when:
 - [x] A keys file we cannot read is reported with the offending key or action named
 - [x] The palette runs an action and lists the keys that actually reach it
 - [x] A project with a preset opens with it, and editing the preset changes what opens next time
+- [x] A project in a repository shows its branch, and a dirty one is marked without being opened
+
+Git state is read by running `git`, on its own thread, every two seconds. A project that is not a
+repository shows nothing rather than an error. We pass `--no-optional-locks` so watching the repository
+never takes the index lock out from under a command the user is running in a tab.
 
 An unknown key, action or section names itself and muxlo stops before it touches the terminal, so a typo
 costs an error line rather than a mangled screen.

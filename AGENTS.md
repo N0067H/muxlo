@@ -122,6 +122,7 @@ crates/muxlo/            the client
   agent.rs               reads each agent's own event shape into one state
   config.rs              read and write ~/.config/muxlo
   project.rs             add, list, and switch projects
+  git.rs                 branch and dirty state, read by running git
   app.rs                 TUI state, input modes, drawing
   app/keymap.rs          keys to named actions, and the user's overrides
   app/layout.rs          the saved tab layout
