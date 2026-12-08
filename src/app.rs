@@ -23,9 +23,11 @@ const SIDEBAR_WIDTH: u16 = 20;
 const FRAME: Duration = Duration::from_millis(16);
 const STARTUP_SIZE: TerminalSize = TerminalSize { rows: 24, cols: 80 };
 
-const NAVIGATION_HINT: &str = "i term  n new  x close  h/l tab  j/k project  : command  q quit";
-const TERMINAL_HINT: &str = "ctrl+g navigation";
-const EMPTY_HINT: &str = "no tabs here - press n to open one";
+const NORMAL_HINT: &str = "i insert  h/l tab  j/k project  g goto  space menu  :q quit";
+const GOTO_HINT: &str = "g  n/p tab  a last used  h/l first/last tab  g/e first/last project";
+const SPACE_HINT: &str = "space  n new tab  q close tab";
+const INSERT_HINT: &str = "ctrl+g normal";
+const EMPTY_HINT: &str = "no tabs here - press space n to open one";
 
 pub fn run() -> Result<()> {
     let mut terminal = ratatui::try_init().context("could not set up the terminal")?;
@@ -53,6 +55,7 @@ struct Workspace {
     pending: Option<Vec<layout::Tab>>,
     tabs: Vec<Tab>,
     active: usize,
+    previous: usize,
 }
 
 struct Tab {
@@ -64,9 +67,15 @@ struct Tab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
-    Navigation,
-    Terminal,
+    Normal(Option<Prefix>),
+    Insert,
     Command,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Prefix {
+    Goto,
+    Space,
 }
 
 impl App {
@@ -85,11 +94,14 @@ impl App {
             .map(|project| {
                 let restored = saved.take(&project.name);
 
+                let active = restored.as_ref().map_or(0, |workspace| workspace.active);
+
                 Workspace {
-                    pending: Some(restored.as_ref().map_or_else(Vec::new, |w| w.tabs.clone())),
-                    active: restored.map_or(0, |workspace| workspace.active),
+                    pending: Some(restored.map_or_else(Vec::new, |workspace| workspace.tabs)),
                     project,
                     tabs: Vec::new(),
+                    active,
+                    previous: active,
                 }
             })
             .collect();
@@ -105,7 +117,7 @@ impl App {
             active: start,
             size: STARTUP_SIZE,
             screen: None,
-            mode: Mode::Terminal,
+            mode: Mode::Insert,
             command: String::new(),
             message: None,
             quit: false,
@@ -224,8 +236,8 @@ impl App {
     fn handle_key(&mut self, key: KeyEvent) {
         if key.code == KeyCode::Char('g') && key.modifiers.contains(KeyModifiers::CONTROL) {
             self.mode = match self.mode {
-                Mode::Terminal => Mode::Navigation,
-                Mode::Navigation | Mode::Command => Mode::Terminal,
+                Mode::Insert => Mode::Normal(None),
+                Mode::Normal(_) | Mode::Command => Mode::Insert,
             };
             self.command.clear();
 
@@ -233,8 +245,10 @@ impl App {
         }
 
         match self.mode {
-            Mode::Terminal => self.send_key(key),
-            Mode::Navigation => self.navigate(key),
+            Mode::Insert => self.send_key(key),
+            Mode::Normal(None) => self.normal(key),
+            Mode::Normal(Some(Prefix::Goto)) => self.goto(key),
+            Mode::Normal(Some(Prefix::Space)) => self.space(key),
             Mode::Command => self.edit_command(key),
         }
     }
@@ -256,18 +270,45 @@ impl App {
         self.message = session.write_input(&bytes).err().map(format_error);
     }
 
-    fn navigate(&mut self, key: KeyEvent) {
+    fn normal(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Char('q') => self.quit = true,
-            KeyCode::Char('i') | KeyCode::Enter => self.mode = Mode::Terminal,
+            KeyCode::Char('i') => self.mode = Mode::Insert,
             KeyCode::Char(':') => self.mode = Mode::Command,
-            KeyCode::Char('n') => self.open_tab(&default_shell(), Vec::new()),
-            KeyCode::Char('x') => self.close_active_tab(),
-            KeyCode::Char('h') | KeyCode::Left | KeyCode::BackTab => self.step_tab(-1),
-            KeyCode::Char('l') | KeyCode::Right | KeyCode::Tab => self.step_tab(1),
+            KeyCode::Char('g') => self.mode = Mode::Normal(Some(Prefix::Goto)),
+            KeyCode::Char(' ') => self.mode = Mode::Normal(Some(Prefix::Space)),
+            KeyCode::Char('h') | KeyCode::Left => self.step_tab(-1),
+            KeyCode::Char('l') | KeyCode::Right => self.step_tab(1),
             KeyCode::Char('k') | KeyCode::Up => self.step_project(-1),
             KeyCode::Char('j') | KeyCode::Down => self.step_project(1),
             KeyCode::Char(digit @ '1'..='9') => self.select_tab(digit as usize - '1' as usize),
+            _ => {}
+        }
+    }
+
+    fn goto(&mut self, key: KeyEvent) {
+        self.mode = Mode::Normal(None);
+
+        let tabs = self.workspace().tabs.len();
+        let projects = self.workspaces.len();
+
+        match key.code {
+            KeyCode::Char('n') => self.step_tab(1),
+            KeyCode::Char('p') => self.step_tab(-1),
+            KeyCode::Char('a') => self.select_tab(self.workspace().previous),
+            KeyCode::Char('h') => self.select_tab(0),
+            KeyCode::Char('l') => self.select_tab(tabs.saturating_sub(1)),
+            KeyCode::Char('g') => self.enter(0),
+            KeyCode::Char('e') => self.enter(projects - 1),
+            _ => {}
+        }
+    }
+
+    fn space(&mut self, key: KeyEvent) {
+        self.mode = Mode::Normal(None);
+
+        match key.code {
+            KeyCode::Char('n') => self.open_tab(&default_shell(), Vec::new()),
+            KeyCode::Char('q') => self.close_active_tab(),
             _ => {}
         }
     }
@@ -276,11 +317,11 @@ impl App {
         match key.code {
             KeyCode::Esc => {
                 self.command.clear();
-                self.mode = Mode::Navigation;
+                self.mode = Mode::Normal(None);
             }
             KeyCode::Enter => {
                 let line = mem::take(&mut self.command);
-                self.mode = Mode::Navigation;
+                self.mode = Mode::Normal(None);
                 self.run_command(&line);
             }
             KeyCode::Backspace => {
@@ -333,10 +374,11 @@ impl App {
 
             let workspace = &mut self.workspaces[index];
             workspace.active = restored.min(workspace.tabs.len().saturating_sub(1));
+            workspace.previous = workspace.active;
         }
 
         if self.workspaces[index].tabs.is_empty() {
-            self.mode = Mode::Navigation;
+            self.mode = Mode::Normal(None);
         }
     }
 
@@ -369,7 +411,9 @@ impl App {
             program: program.to_string(),
             args,
         });
-        workspace.active = workspace.tabs.len() - 1;
+
+        let last = workspace.tabs.len() - 1;
+        self.select_tab(last);
 
         Ok(())
     }
@@ -384,21 +428,21 @@ impl App {
         let tab = self.workspaces[workspace].tabs.remove(index);
         self.manager.remove(tab.id);
 
-        let tabs = &mut self.workspaces[workspace];
+        let open = &mut self.workspaces[workspace];
 
-        if tabs.tabs.is_empty() {
-            tabs.active = 0;
+        if open.tabs.is_empty() {
+            open.active = 0;
+            open.previous = 0;
 
             if workspace == self.active {
-                self.mode = Mode::Navigation;
+                self.mode = Mode::Normal(None);
             }
 
             return;
         }
 
-        if tabs.active >= index && tabs.active > 0 {
-            tabs.active -= 1;
-        }
+        open.active = shift(open.active, index);
+        open.previous = shift(open.previous, index);
     }
 
     fn close_exited(&mut self) {
@@ -430,19 +474,25 @@ impl App {
     fn select_tab(&mut self, index: usize) {
         let workspace = &mut self.workspaces[self.active];
 
-        if index < workspace.tabs.len() {
-            workspace.active = index;
-        }
-    }
-
-    fn step_tab(&mut self, step: isize) {
-        let workspace = &mut self.workspaces[self.active];
-
-        if workspace.tabs.is_empty() {
+        if index >= workspace.tabs.len() || index == workspace.active {
             return;
         }
 
-        workspace.active = wrap(workspace.active, step, workspace.tabs.len());
+        workspace.previous = workspace.active;
+        workspace.active = index;
+    }
+
+    fn step_tab(&mut self, step: isize) {
+        let workspace = self.workspace();
+        let length = workspace.tabs.len();
+
+        if length == 0 {
+            return;
+        }
+
+        let next = wrap(workspace.active, step, length);
+
+        self.select_tab(next);
     }
 }
 
@@ -504,7 +554,7 @@ impl App {
             }
         }
 
-        if self.mode != Mode::Terminal {
+        if self.mode != Mode::Insert {
             return;
         }
 
@@ -517,11 +567,16 @@ impl App {
     }
 
     fn render_status(&self, frame: &mut Frame, area: Rect) {
-        if self.mode == Mode::Command {
-            let prompt = format!(":{}", self.command);
-            let column = area.x + prompt.chars().count() as u16;
+        let badge = badge(self.mode);
 
-            frame.render_widget(Paragraph::new(prompt), area);
+        if self.mode == Mode::Command {
+            let prompt = format!(" :{}", self.command);
+            let column = area.x + (badge.width() + prompt.chars().count()) as u16;
+
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![badge, Span::raw(prompt)])),
+                area,
+            );
             frame.set_cursor_position(Position::new(
                 column.min(area.right().saturating_sub(1)),
                 area.y,
@@ -529,12 +584,6 @@ impl App {
 
             return;
         }
-
-        let (label, accent, hint) = if self.mode == Mode::Navigation {
-            ("NAV", Color::Cyan, NAVIGATION_HINT)
-        } else {
-            ("TERM", Color::Green, TERMINAL_HINT)
-        };
 
         let workspace = self.workspace();
 
@@ -549,18 +598,36 @@ impl App {
             None => format!(" {}  no tabs  ", workspace.project.name),
         };
 
-        let trailing = self.message.clone().unwrap_or_else(|| hint.to_string());
+        let trailing = self
+            .message
+            .clone()
+            .unwrap_or_else(|| self.mode.hint().to_string());
 
         let line = Line::from(vec![
-            Span::styled(
-                format!(" {label} "),
-                Style::new().fg(Color::Black).bg(accent),
-            ),
+            badge,
             Span::raw(position),
             Span::styled(trailing, Style::new().add_modifier(Modifier::DIM)),
         ]);
 
         frame.render_widget(Paragraph::new(line), area);
+    }
+}
+
+impl Mode {
+    fn label(self) -> (&'static str, Color) {
+        match self {
+            Mode::Normal(_) | Mode::Command => ("NOR", Color::Cyan),
+            Mode::Insert => ("INS", Color::Green),
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Mode::Normal(None) | Mode::Command => NORMAL_HINT,
+            Mode::Normal(Some(Prefix::Goto)) => GOTO_HINT,
+            Mode::Normal(Some(Prefix::Space)) => SPACE_HINT,
+            Mode::Insert => INSERT_HINT,
+        }
     }
 }
 
@@ -591,6 +658,15 @@ fn panes(area: Rect) -> Panes {
     }
 }
 
+fn badge(mode: Mode) -> Span<'static> {
+    let (label, accent) = mode.label();
+
+    Span::styled(
+        format!(" {label} "),
+        Style::new().fg(Color::Black).bg(accent),
+    )
+}
+
 fn section(title: &str) -> Line<'static> {
     Line::styled(
         title.to_string(),
@@ -613,6 +689,14 @@ fn position(workspaces: &[Workspace], name: &str) -> Option<usize> {
     workspaces
         .iter()
         .position(|workspace| workspace.project.name == name)
+}
+
+fn shift(position: usize, removed: usize) -> usize {
+    if position >= removed && position > 0 {
+        position - 1
+    } else {
+        position
+    }
 }
 
 fn wrap(current: usize, step: isize, length: usize) -> usize {
@@ -812,7 +896,7 @@ mod tests {
         app.close_tab(0, 0);
 
         assert!(app.workspace().tabs.is_empty());
-        assert_eq!(app.mode, Mode::Navigation);
+        assert_eq!(app.mode, Mode::Normal(None));
         assert!(!app.quit);
     }
 
@@ -863,8 +947,79 @@ mod tests {
         assert_eq!(saved.workspaces[1].tabs[0].program, "vim");
     }
 
+    #[test]
+    fn goto_last_used_toggles_between_two_tabs() {
+        let mut app = app_with(1, 3);
+        app.mode = Mode::Normal(None);
+        app.select_tab(2);
+
+        app.key('g');
+        app.key('a');
+        assert_eq!(app.workspace().active, 0);
+
+        app.key('g');
+        app.key('a');
+        assert_eq!(app.workspace().active, 2);
+    }
+
+    #[test]
+    fn a_prefix_waits_for_one_key_and_then_clears() {
+        let mut app = app_with(1, 2);
+        app.mode = Mode::Normal(None);
+
+        app.key('g');
+        assert_eq!(app.mode, Mode::Normal(Some(Prefix::Goto)));
+
+        app.key('n');
+        assert_eq!(app.mode, Mode::Normal(None));
+        assert_eq!(app.workspace().active, 1);
+    }
+
+    #[test]
+    fn escape_drops_a_pending_prefix_without_acting() {
+        let mut app = app_with(1, 2);
+        app.mode = Mode::Normal(None);
+        app.select_tab(1);
+
+        app.key(' ');
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert_eq!(app.mode, Mode::Normal(None));
+        assert_eq!(app.workspace().tabs.len(), 2);
+        assert_eq!(app.workspace().active, 1);
+    }
+
+    #[test]
+    fn space_q_closes_the_active_tab() {
+        let mut app = app_with(1, 2);
+        app.mode = Mode::Normal(None);
+
+        app.key(' ');
+        app.key('q');
+
+        assert_eq!(app.workspace().tabs.len(), 1);
+    }
+
+    #[test]
+    fn the_last_used_tab_follows_a_close() {
+        let mut app = app_with(1, 3);
+        app.select_tab(2);
+        app.select_tab(1);
+
+        app.close_tab(0, 0);
+
+        assert_eq!(app.workspace().active, 0);
+        assert_eq!(app.workspace().previous, 1);
+    }
+
     fn press(code: KeyCode, modifiers: KeyModifiers) -> Vec<u8> {
         encode(KeyEvent::new(code, modifiers), false).expect("the key should map to bytes")
+    }
+
+    impl App {
+        fn key(&mut self, character: char) {
+            self.handle_key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE));
+        }
     }
 
     fn app_with(projects: usize, tabs: usize) -> App {
@@ -880,6 +1035,7 @@ mod tests {
                 pending: None,
                 tabs: Vec::new(),
                 active: 0,
+                previous: 0,
             })
             .collect();
 
@@ -889,7 +1045,7 @@ mod tests {
             active: 0,
             size: STARTUP_SIZE,
             screen: None,
-            mode: Mode::Terminal,
+            mode: Mode::Insert,
             command: String::new(),
             message: None,
             quit: false,
@@ -900,7 +1056,7 @@ mod tests {
                 .expect("the shell should start");
         }
 
-        app.workspaces[0].active = 0;
+        app.select_tab(0);
 
         app
     }

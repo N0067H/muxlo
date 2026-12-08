@@ -85,12 +85,54 @@ The loop is: read the terminal size, resize every session to the main pane, take
 session, draw, then wait up to 16 ms for a key. Every session is resized, not just the visible one, so a
 background program is already correct when you switch to it.
 
-Three modes. Terminal sends keys to the child. Navigation takes single letters for tabs and modes. Command
-reads a line after `:`. `ctrl+g` moves between Terminal and Navigation, and is the only key Terminal mode
-keeps for itself.
+Three modes, named after Helix: Insert sends keys to the child, Normal takes muxlo's own keys, and Command
+reads a line after `:`. `ctrl+g` moves between Insert and Normal, and is the only key Insert mode keeps for
+itself. Helix leaves Insert with `Esc`, which we cannot use because the child needs it.
 
-In Navigation, `h` and `l` move across tabs and `j` and `k` move across projects. Arrow keys do the same,
-horizontal for tabs and vertical for projects. `:project <name>` jumps straight to one.
+## The keymap
+
+The user asked for a Helix-shaped keymap, so the bindings come from Helix's defaults wherever Helix has an
+opinion. A muxlo tab is a Helix buffer: `gn`, `gp` and `ga` are the same keys Helix binds to
+`goto_next_buffer`, `goto_previous_buffer` and `goto_last_accessed_file`. Projects have no Helix
+counterpart, so they take the vertical axis while tabs take the horizontal one.
+
+Normal mode:
+
+| key | what it does |
+|---|---|
+| `i` | Insert mode |
+| `:` | Command mode |
+| `h` `l`, left, right | previous, next tab |
+| `j` `k`, down, up | next, previous project |
+| `1` to `9` | that tab |
+| `g` | goto prefix |
+| space | menu prefix |
+
+After `g`:
+
+| key | what it does | Helix |
+|---|---|---|
+| `n` `p` | next, previous tab | `goto_next_buffer`, `goto_previous_buffer` |
+| `a` | the tab we were on before | `goto_last_accessed_file` |
+| `h` `l` | first, last tab | `goto_line_start`, `goto_line_end` |
+| `g` `e` | first, last project | `goto_file_start`, `goto_last_line` |
+
+After space:
+
+| key | what it does | Helix |
+|---|---|---|
+| `n` | new tab | - |
+| `q` | close tab | `wclose`, which Helix puts on `ctrl-w q` |
+
+A prefix waits for exactly one key and then clears, the way Helix's minor modes do. Any key it does not
+know, `Esc` included, just drops it. The status line swaps its hint for the prefix menu while one is open,
+which is the single-line version of Helix's popup.
+
+Two deliberate departures. `1` to `9` select a tab directly, where Helix reads digits as a count; with the
+tab numbers already drawn in the sidebar, the direct jump is worth the inconsistency. And quitting is
+`:q` only, as in Helix, so the bare `q` that M2 and M3 had is gone.
+
+Commands: `:new [program args...]`, `:close`, `:project <name>`, `:q` and `:quit`.
 
 Key encoding lives in `app`, because `session` only takes bytes. Arrow and Home/End keys follow the
 application cursor key mode reported in the snapshot, so programs that set `DECCKM` get `ESC O A` and the
@@ -188,8 +230,8 @@ command methods on `Manager`, and both are already plain serializable data.
 ## Checks we ran
 
 `cargo +nightly fmt`, `cargo clippy -- -D warnings`, and `cargo test` all pass.
-Thirty tests: ten on `session`, ten on `app`, six on `project`, three on `app::layout`, plus the descriptor
-and child-process check that runs in its own process.
+Thirty-five tests: ten on `session`, fifteen on `app`, six on `project`, three on `app::layout`, plus the
+descriptor and child-process check that runs in its own process.
 
 By hand, through `examples/screen_dump.rs` driving the built `muxlo` binary inside a real pty:
 
@@ -210,6 +252,11 @@ Through a pty harness that reads the bytes muxlo writes:
 With three registered projects, driving the built binary inside a real pty:
 
 - the sidebar shows a `PROJECTS` section and a `TABS` section, with the active one marked in each
+- the badge reads `INS` at startup and `NOR` after `ctrl+g`, and the hint lists the Normal mode keys
+- a pending `g` or space swaps the hint for that prefix's menu
+- `space n` opens a tab, `gp` steps back one, `ga` returns to the tab we left
+- `gh` lands on the first tab and `ge` on the last project
+- bare `q` does nothing now, and `:q` quits
 - `j` opens `beta` for the first time and its shell reports `beta`'s own directory from `pwd`
 - a shell left running in `alpha` still held `ALPHA-MARK` after a round trip through `beta`
 - `:new vim -u NONE` in `alpha`, then two projects down to `gamma`, then `q`, wrote the expected
