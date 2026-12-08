@@ -81,18 +81,27 @@ not reachable from the TUI. That waits for a later milestone.
 
 - [x] Read and write `~/.config/muxlo/` (TOML)
 - [x] `muxlo project add|list|remove`
-- [ ] Project sidebar and project switching
-- [ ] Tab layout and working directory per project
-- [ ] Save and restore the tab layout (the layout, not the processes)
+- [x] Project sidebar and project switching
+- [x] Tab layout and working directory per project
+- [x] Save and restore the tab layout (the layout, not the processes)
 
 The project list lives in `projects.toml`, written through a temporary file and a rename so a crash never
 truncates it. A file we cannot parse is reported and left alone, never replaced.
-The tab layout gets its own file when the sidebar lands, so saving a layout on exit cannot touch the list
-the user edits by hand.
+The tab layout sits in `layout.toml`, so saving on exit never touches the list the user edits by hand.
+
+A workspace opens the first time you visit it, not at startup. Ten registered projects do not mean ten
+shells at launch. The layout is written once, on exit, so a crash loses it. That is a convenience, and M4
+takes the problem away by keeping the sessions in the daemon.
 
 Done when:
-- [ ] Three projects are registered and each one keeps its tab processes alive across switches
-- [ ] Projects and tab layout come back after a restart
+- [x] Three projects are registered and each one keeps its tab processes alive across switches
+- [x] Projects and tab layout come back after a restart
+
+Checked with three registered projects driving the built binary inside a real pty. Each project's shell
+starts in that project's directory, a shell left running in `alpha` still held its output after a round
+trip through `beta`, and a restart came back on the project we left from. Visiting a project we had not
+touched since the restart brought back both its tabs with the right one selected and `vim` really running.
+A project dropped with `project remove` disappears from `layout.toml` on the next save.
 
 ---
 

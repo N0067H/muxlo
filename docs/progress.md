@@ -7,8 +7,8 @@ Last updated: 2026-12-07
 M2 - Workspace TUI is done. `muxlo` now starts a real interface: a sidebar with the tab list, the active
 session's screen in the main pane, and a status line. Tabs open, switch, and close with the keyboard alone.
 
-M3 - Projects is half done. The project list is on disk and `muxlo project add|list|remove` works.
-The sidebar and project switching are next, and they are what the M3 done conditions ask for.
+M3 - Projects is done. Many projects live side by side in one interface, each with its own tabs and its own
+working directory, and both the project list and the tab layout survive a restart. M4 is next.
 
 ## What is really in the repo
 
@@ -19,6 +19,7 @@ src/cli.rs               clap commands and dispatch
 src/config.rs            read and write ~/.config/muxlo
 src/project.rs           Project, Registry - the project list
 src/app.rs               TUI state, input modes, key encoding, drawing
+src/app/layout.rs        the tab layout written to ~/.config/muxlo/layout.toml
 src/session.rs           Manager, Session, SessionConfig, TerminalSize, the reader thread
 src/session/screen.rs    Screen, Cell, Color, Style, Cursor - the snapshot `app` reads
 examples/screen_dump.rs  runs a real program and prints the screen it drew
@@ -42,6 +43,7 @@ Crossterm comes in through `ratatui::crossterm`, so there is only one crossterm 
 - Defined `session::screen::Screen` and made it the only way out of the parser
 - Built `app`: the Ratatui interface, three input modes, tabs, and key encoding
 - Built `config` and `project`: the project list on disk, plus `muxlo project add|list|remove`
+- Gave `app` one workspace per project, with a split sidebar, project switching, and a saved tab layout
 
 ## How a session is put together
 
@@ -87,12 +89,58 @@ Three modes. Terminal sends keys to the child. Navigation takes single letters f
 reads a line after `:`. `ctrl+g` moves between Terminal and Navigation, and is the only key Terminal mode
 keeps for itself.
 
+In Navigation, `h` and `l` move across tabs and `j` and `k` move across projects. Arrow keys do the same,
+horizontal for tabs and vertical for projects. `:project <name>` jumps straight to one.
+
 Key encoding lives in `app`, because `session` only takes bytes. Arrow and Home/End keys follow the
 application cursor key mode reported in the snapshot, so programs that set `DECCKM` get `ESC O A` and the
 rest get `ESC [ A`.
 
-A tab closes itself when its program exits. When the last tab goes, muxlo exits. Starting a program that
-does not exist leaves a message in the status line instead of bringing the interface down.
+A tab closes itself when its program exits. Starting a program that does not exist leaves a message in the
+status line instead of bringing the interface down.
+
+Losing the last tab no longer quits, which it did in M2. With many projects on screen, quitting because one
+of them ran out of tabs is the wrong guess, so an empty workspace shows a hint and drops into Navigation.
+`q` is the only way out.
+
+## Workspaces
+
+`App` holds one `Workspace` per project and a single `session::Manager` that owns every session across all
+of them. Switching projects only moves an index, so nothing is killed and nothing is restarted.
+
+A workspace is opened the first time you visit it. `pending: Option<Vec<layout::Tab>>` carries what to
+spawn: `Some` means it has never been opened, and `take()` on the first visit both drains the saved tabs and
+marks it opened. An empty saved list means a fresh project, so it gets the default shell. Ten registered
+projects therefore cost nothing at launch.
+
+Tabs spawn in the project's directory. That is what "working directory per project" means here: the project
+owns the directory, and a tab does not carry one of its own. We do not follow a shell that cds elsewhere,
+because we would have to read the child's state to know.
+
+`layout.toml` is keyed by project name:
+
+```toml
+active = "alpha"
+
+[[workspace]]
+project = "alpha"
+active = 1
+
+[[workspace.tab]]
+program = "/bin/sh"
+args = []
+```
+
+Saving walks every workspace, including ones nobody opened this run, and writes their pending list straight
+back. A project you have not touched in weeks keeps its tabs. A project dropped from `projects.toml` falls
+out on the next save, because workspaces are built from the registry.
+
+The write happens once, on exit, so a crash loses the layout. Writing on every change would mean a file
+write per tab switch. M4 moves the sessions into the daemon and the question goes away.
+
+One tradeoff: with no projects registered, muxlo makes a workspace for the working directory and persists it
+under the directory's name. Two different directories with the same name share an entry. That restores a
+slightly wrong tab list and nothing worse, and it keeps the no-config path working the way M2 did.
 
 ## Where the config lives
 
@@ -114,14 +162,14 @@ name = "muxlo"
 path = "/home/noobth/dev/muxlo"
 ```
 
-The tab layout is not in this file. It gets its own file when the sidebar lands, so writing a layout on
-exit can never damage the list the user edits by hand.
+The tab layout is not in this file. It has its own `layout.toml`, so writing a layout on exit can never
+damage the list the user edits by hand.
 
 ## Next
 
-M3 - Projects, second half. The sidebar splits into a project list and a tab list, project switching keeps
-each project's sessions alive, and the tab layout goes to its own file under `~/.config/muxlo/`.
-That is what the M3 done conditions actually measure.
+M4 - Daemon and Persistence. Split out `muxlod`, put the socket under the runtime directory at `0600`, and
+move `session` ownership into it. The ownership rule has held so far: `app` only ever sees `Screen` and the
+command methods on `Manager`, and both are already plain serializable data.
 
 ## Things to keep in mind
 
@@ -140,8 +188,8 @@ That is what the M3 done conditions actually measure.
 ## Checks we ran
 
 `cargo +nightly fmt`, `cargo clippy -- -D warnings`, and `cargo test` all pass.
-Twenty-three tests: ten on `session`, six on `app`, six on `project`, plus the descriptor and child-process
-check that runs in its own process.
+Thirty tests: ten on `session`, ten on `app`, six on `project`, three on `app::layout`, plus the descriptor
+and child-process check that runs in its own process.
 
 By hand, through `examples/screen_dump.rs` driving the built `muxlo` binary inside a real pty:
 
@@ -158,6 +206,21 @@ Through a pty harness that reads the bytes muxlo writes:
 - colored and bold output reaches the outer terminal as `SGR` (`1`, `38;5;1`, `48;5;2`)
 - on `q` the alternate screen is left and `stty` reports `icanon echo` again
 - a build that panics right after `ratatui::try_init` also leaves the alternate screen and raw mode off
+
+With three registered projects, driving the built binary inside a real pty:
+
+- the sidebar shows a `PROJECTS` section and a `TABS` section, with the active one marked in each
+- `j` opens `beta` for the first time and its shell reports `beta`'s own directory from `pwd`
+- a shell left running in `alpha` still held `ALPHA-MARK` after a round trip through `beta`
+- `:new vim -u NONE` in `alpha`, then two projects down to `gamma`, then `q`, wrote the expected
+  `layout.toml`, including `beta`'s tabs from an earlier run that this run never visited
+- restarting came back on `gamma`, and walking up to `alpha` brought back both tabs with `vim` selected
+  and really running
+- `:project beta` jumps by name, `:project nosuch` leaves `no project named nosuch` in the status line
+- closing the last tab leaves `no tabs here - press n to open one` and Navigation mode, and does not quit
+- `project remove gamma` drops `gamma` from `layout.toml` on the next save, and the start project falls
+  back to the first one
+- with nothing registered, muxlo still opens one workspace for the working directory
 
 Through the real binary with `XDG_CONFIG_HOME` pointed at a scratch directory:
 
