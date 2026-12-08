@@ -588,6 +588,18 @@ Through the real binary with `XDG_CONFIG_HOME` pointed at a scratch directory:
 - no `.pending` file is left behind
 - `muxlo` with no command still opens the workspace
 
+Opening directories, driven through a real pty at 100x24:
+
+- `muxlo` in an unregistered directory opened it, named it after the directory, and spawned a shell there
+- the registered projects were still listed, and the directory we started in was the one selected
+- `:open <path>` added the worktree, jumped to it, and the git watcher picked up its branch and dirty mark
+  without a restart
+- `:open ~/dev/muxlo` expanded the tilde
+- `:open /nope/nowhere` reported `could not resolve ... No such file or directory` and changed nothing
+- `:add` wrote the project into `projects.toml`, and a second `:add` said it was already registered
+- a directory whose name collides with a registered project gets `-2` appended, so no two workspaces share
+  a session label
+
 Worktrees, against a throwaway repository on branch `trunk` with a second branch `review`:
 
 - `worktree add demo review` checked out the existing branch beside the project as `demo-review`

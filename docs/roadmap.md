@@ -195,7 +195,7 @@ It only covers actions that take no argument; `:new vim` and `:project notes` st
 
 A project can say what it opens with. `[[project.tab]]` entries in `projects.toml` are the tab preset, and
 a project without one still gets a single shell. Presets answer the cold-start question that `layout.toml`
-used to answer, so that file lost its tab list and now records only where you were.
+used to answer, so that file lost its tab list and now records only which tab you were on.
 
 Done when:
 - [x] A rebound key works and the interface tells you about it rather than the default

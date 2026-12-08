@@ -35,10 +35,28 @@ What we save is the project list, the tab layout, and settings. That is a few do
 At M4 we split out the `muxlod` binary, and that forces a move to a workspace. That is the first real reason to make a separate crate.
 If we ever get data we need to query, we look at SQLite again then.
 
+### Which directory muxlo opens
+
+The directory you run `muxlo` in is always a workspace. Being in the project list is a separate thing, and
+`:add` is what puts you there.
+
+The alternative was to open only what is registered, so a new directory needed `muxlo project add` first.
+That is one command of ceremony before any work, every time, and it made the project list the gate on
+using the tool at all.
+
+Opening could instead have registered the directory on the spot, which removes the ceremony too. But then
+`muxlo` in `/tmp` leaves `/tmp` in the list forever, and the list stops meaning anything you chose.
+
+So opening and keeping are separate. The price is that a directory you opened and liked is gone next run
+unless you remember `:add`. We take that over a list that fills itself.
+
+Because the opened directory is always selected, `layout.toml` no longer records which project was active -
+the shell you launched from answers that. It still records the tab you were on inside each project.
+
 ### What a project opens with
 
-`projects.toml` says what a project is, including the tabs it opens with. `layout.toml` says where we were.
-Neither describes the other's half.
+`projects.toml` says what a project is, including the tabs it opens with. `layout.toml` says which tab we
+were on in each. Neither describes the other's half.
 
 We first had `layout.toml` record every tab's program and arguments so a cold start could replay them.
 Once the daemon owned the sessions, that list was only ever read when the daemon had nothing — and
@@ -125,7 +143,7 @@ crates/muxlo/            the client
   git.rs                 branch, dirty state and worktrees, read by running git
   app.rs                 TUI state, input modes, drawing
   app/keymap.rs          keys to named actions, and the user's overrides
-  app/layout.rs          the saved tab layout
+  app/layout.rs          the tab we were on in each project
 ```
 
 `muxlo` must not depend on `muxlod`. The protocol crate must stay free of `alacritty_terminal` and

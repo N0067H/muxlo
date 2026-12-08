@@ -23,23 +23,37 @@ pub struct Worktree {
 
 #[derive(Debug, Clone, Default)]
 pub struct Watcher {
+    paths: Arc<Mutex<Vec<PathBuf>>>,
     states: Arc<Mutex<HashMap<PathBuf, Status>>>,
 }
 
 impl Watcher {
     pub fn watch(paths: Vec<PathBuf>) -> Self {
-        let watcher = Self::default();
+        let watcher = Self {
+            paths: Arc::new(Mutex::new(paths)),
+            states: Arc::default(),
+        };
+
+        let watched = Arc::clone(&watcher.paths);
         let states = Arc::clone(&watcher.states);
 
         let started = thread::Builder::new()
             .name("muxlo-git".to_string())
-            .spawn(move || poll(&paths, &states));
+            .spawn(move || poll(&watched, &states));
 
         if started.is_err() {
             return Self::default();
         }
 
         watcher
+    }
+
+    pub fn add(&self, path: PathBuf) {
+        if let Ok(mut paths) = self.paths.lock()
+            && !paths.contains(&path)
+        {
+            paths.push(path);
+        }
     }
 
     pub fn status(&self, path: &Path) -> Option<Status> {
@@ -126,10 +140,14 @@ fn listing(output: &str) -> Vec<Worktree> {
     worktrees
 }
 
-fn poll(paths: &[PathBuf], states: &Mutex<HashMap<PathBuf, Status>>) {
+fn poll(paths: &Mutex<Vec<PathBuf>>, states: &Mutex<HashMap<PathBuf, Status>>) {
     loop {
-        for path in paths {
-            let found = read(path);
+        let Ok(watched) = paths.lock().map(|paths| paths.clone()) else {
+            return;
+        };
+
+        for path in watched {
+            let found = read(&path);
 
             let Ok(mut states) = states.lock() else {
                 return;
@@ -137,7 +155,7 @@ fn poll(paths: &[PathBuf], states: &Mutex<HashMap<PathBuf, Status>>) {
 
             match found {
                 Some(status) => states.insert(path.clone(), status),
-                None => states.remove(path),
+                None => states.remove(&path),
             };
         }
 

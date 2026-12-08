@@ -7,9 +7,6 @@ const FILE: &str = "layout.toml";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layout {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active: Option<String>,
-
     #[serde(default, rename = "workspace")]
     pub workspaces: Vec<Workspace>,
 }
@@ -95,7 +92,6 @@ mod tests {
 
     fn sample() -> Layout {
         Layout {
-            active: Some("muxlo".to_string()),
             workspaces: vec![
                 Workspace {
                     project: "muxlo".to_string(),

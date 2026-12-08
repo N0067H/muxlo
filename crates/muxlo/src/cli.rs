@@ -12,8 +12,10 @@ use crate::git;
 use crate::project::{Project, Registry};
 
 pub fn run() -> Result<()> {
-    match Cli::parse().command {
-        None => app::run(),
+    let cli = Cli::parse();
+
+    match cli.command {
+        None => app::run(cli.open),
         Some(Command::Project { action }) => project(action),
         Some(Command::Daemon { action }) => daemon(action),
         Some(Command::Session { action }) => session(action),
@@ -27,11 +29,14 @@ pub fn run() -> Result<()> {
     name = "muxlo",
     version,
     about = "Project-first, agent-aware terminal multiplexer",
-    long_about = "Run muxlo with no command to open the workspace."
+    long_about = "Run muxlo with no command to open the working directory, or give it a path."
 )]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
+
+    #[arg(help = "Directory to open, defaults to the working directory")]
+    open: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]

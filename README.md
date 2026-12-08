@@ -29,12 +29,16 @@ sessions. Put both on your `PATH`; `muxlo` starts the daemon itself when none is
 ## Start
 
 ```sh
-muxlo project add ~/dev/some-project
+cd ~/dev/some-project
 muxlo
 ```
 
-`muxlo` with no command opens the workspace. Your sessions outlive it: quit the interface, open it again,
-and the daemon hands back the tabs still running.
+That is the whole setup. muxlo opens the directory you are in, whether or not it knows about it, and
+`muxlo ~/dev/other` opens somewhere else. Your sessions outlive the interface: quit, open it again, and
+the daemon hands back the tabs still running.
+
+A directory you opened is there for that run. `:add` puts it in the project list, which is what makes it
+show up from anywhere else - see [Projects](#projects).
 
 ## Keys
 
@@ -55,7 +59,16 @@ Normal mode moves around; Insert mode types into the terminal. `ctrl+g` switches
 | `i` | insert mode |
 | `:` | command line |
 
-The command line takes `:new [program [args...]]`, `:close`, `:project <name>`, and `:q`.
+The command line:
+
+| | |
+|---|---|
+| `:open <path>` | open a directory as a project and jump to it, `~` included |
+| `:add` | put the project you are in into the project list |
+| `:project <name>` | jump to a project by name |
+| `:new [program [args...]]` | new tab, your shell by default |
+| `:close` | close the tab |
+| `:q` | quit |
 
 Every one of those is a named action, and `~/.config/muxlo/keys.toml` rebinds them:
 
@@ -75,8 +88,9 @@ neither can advertise a key you rebound. `space ?` lists them all.
 
 ## Projects
 
-`~/.config/muxlo/projects.toml` is the project list, and `muxlo project add|list|remove` edits it. A
-project can say what it opens with:
+`~/.config/muxlo/projects.toml` is the project list: the directories muxlo shows you no matter where you
+started it. `:add` from inside, or `muxlo project add|list|remove` from outside, edits it. A project can
+say what it opens with:
 
 ```toml
 [[project]]
@@ -92,6 +106,9 @@ program = "claude"
 
 A project with no preset opens one shell. The preset is only consulted when the daemon has nothing for
 that project, so it answers the cold start, not every visit.
+
+`layout.toml` beside it remembers which tab you were on in each project. Which project you land on is not
+saved - that is whichever directory you ran muxlo in.
 
 ## Agents
 

@@ -1,3 +1,4 @@
+use std::env;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,32 @@ pub struct Tab {
     pub args: Vec<String>,
 }
 
+impl Project {
+    pub fn open(path: &Path) -> Result<Self> {
+        let path = expand(path)
+            .canonicalize()
+            .with_context(|| format!("could not resolve {}", path.display()))?;
+
+        if !path.is_dir() {
+            bail!("{} is not a directory", path.display());
+        }
+
+        let name = directory_name(&path)?;
+
+        Ok(Self {
+            name,
+            path,
+            tabs: Vec::new(),
+        })
+    }
+
+    pub fn here() -> Result<Self> {
+        let path = env::current_dir().context("could not read the working directory")?;
+
+        Self::open(&path)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Registry {
     #[serde(default, rename = "project")]
@@ -49,31 +76,35 @@ impl Registry {
     }
 
     pub fn add(&mut self, path: &Path, name: Option<String>) -> Result<Project> {
-        let path = path
-            .canonicalize()
-            .with_context(|| format!("could not resolve {}", path.display()))?;
+        let mut project = Project::open(path)?;
 
-        if !path.is_dir() {
-            bail!("{} is not a directory", path.display());
+        if let Some(name) = name {
+            project.name = name;
         }
 
-        let name = match name {
-            Some(name) => name,
-            None => directory_name(&path)?,
-        };
+        self.register(project)
+    }
 
-        if self.find(&name).is_some() {
-            bail!("a project named {name} is already registered");
+    pub fn register(&mut self, project: Project) -> Result<Project> {
+        if self.find(&project.name).is_some() {
+            bail!("a project named {} is already registered", project.name);
         }
 
-        let project = Project {
-            name,
-            path,
-            tabs: Vec::new(),
-        };
+        if let Some(found) = self.at(&project.path) {
+            bail!(
+                "{} is already registered as {}",
+                found.path.display(),
+                found.name
+            );
+        }
+
         self.projects.push(project.clone());
 
         Ok(project)
+    }
+
+    pub fn at(&self, path: &Path) -> Option<&Project> {
+        self.projects.iter().find(|project| project.path == path)
     }
 
     pub fn remove(&mut self, name: &str) -> Result<Project> {
@@ -84,6 +115,17 @@ impl Registry {
             .with_context(|| format!("no project named {name}"))?;
 
         Ok(self.projects.remove(index))
+    }
+}
+
+fn expand(path: &Path) -> PathBuf {
+    let Ok(rest) = path.strip_prefix("~") else {
+        return path.to_path_buf();
+    };
+
+    match env::var_os("HOME") {
+        Some(home) => PathBuf::from(home).join(rest),
+        None => path.to_path_buf(),
     }
 }
 
@@ -191,7 +233,7 @@ mod tests {
             .add(&source_directory(), Some("one".to_string()))
             .expect("the directory should register");
         registry
-            .add(&source_directory(), Some("two".to_string()))
+            .add(&app_directory(), Some("two".to_string()))
             .expect("the directory should register");
 
         let text = toml::to_string_pretty(&registry).expect("the list should serialize");
@@ -207,7 +249,25 @@ mod tests {
         assert!(registry.projects().is_empty());
     }
 
+    #[test]
+    fn one_directory_cannot_be_two_projects() {
+        let mut registry = Registry::default();
+        registry
+            .add(&source_directory(), Some("one".to_string()))
+            .expect("the directory should register");
+
+        let again = registry
+            .add(&source_directory(), Some("two".to_string()))
+            .expect_err("the same directory should not register twice");
+
+        assert!(format!("{again}").contains("already registered as one"));
+    }
+
     fn source_directory() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+    }
+
+    fn app_directory() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app")
     }
 }

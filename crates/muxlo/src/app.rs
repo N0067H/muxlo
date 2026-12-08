@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::env;
 use std::ffi::OsStr;
 use std::mem;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -35,8 +35,8 @@ const INSERT_HINT: &str = "ctrl+g normal";
 const EMPTY_HINT: &str = "no tabs here - press space n to open one";
 const PALETTE_HINT: &str = "enter run  esc cancel  up/down choose";
 
-pub fn run() -> Result<()> {
-    let mut app = App::new()?;
+pub fn run(open: Option<PathBuf>) -> Result<()> {
+    let mut app = App::new(open)?;
     let mut terminal = ratatui::try_init().context("could not set up the terminal")?;
 
     let outcome = app.run(&mut terminal);
@@ -100,7 +100,7 @@ pub enum Prefix {
 }
 
 impl App {
-    fn new() -> Result<Self> {
+    fn new(open: Option<PathBuf>) -> Result<Self> {
         let registry = Registry::load()?;
         let mut saved = layout::Layout::load()?;
 
@@ -108,33 +108,19 @@ impl App {
         let mut client = Client::connect_or_start()?;
         let live = client.sessions()?;
 
-        let mut projects = registry.projects().to_vec();
+        let opening = match open {
+            Some(path) => Project::open(&path)?,
+            None => Project::here()?,
+        };
 
-        if projects.is_empty() {
-            projects.push(working_directory()?);
-        }
-
-        let workspaces: Vec<Workspace> = projects
-            .into_iter()
+        let workspaces: Vec<Workspace> = registry
+            .projects()
+            .iter()
+            .cloned()
             .map(|project| {
                 let restored = saved.take(&project.name);
-                let tabs: Vec<Tab> = live
-                    .iter()
-                    .filter(|session| session.label == project.name)
-                    .map(Tab::attach)
-                    .collect();
 
-                let wanted = restored.map_or(0, |workspace| workspace.active);
-                let active = wanted.min(tabs.len().saturating_sub(1));
-                let preset = tabs.is_empty().then(|| project.tabs.clone());
-
-                Workspace {
-                    pending: preset,
-                    project,
-                    tabs,
-                    active,
-                    previous: active,
-                }
+                attach(&live, project, restored)
             })
             .collect();
 
@@ -145,17 +131,12 @@ impl App {
                 .collect(),
         );
 
-        let start = saved
-            .active
-            .and_then(|name| position(&workspaces, &name))
-            .unwrap_or(0);
-
         let mut app = Self {
             client,
             keymap,
             git,
             workspaces,
-            active: start,
+            active: 0,
             size: STARTUP_SIZE,
             screen: None,
             shown: None,
@@ -167,6 +148,7 @@ impl App {
             quit: false,
         };
 
+        let start = app.reveal(opening);
         app.enter(start);
 
         Ok(app)
@@ -174,7 +156,7 @@ impl App {
 
     fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         let outcome = self.event_loop(terminal);
-        let saved = saved_layout(&self.workspaces, self.active).save();
+        let saved = saved_layout(&self.workspaces).save();
 
         outcome.and(saved)
     }
@@ -445,6 +427,11 @@ impl App {
                 self.open_tab(&program, args);
             }
             "close" => self.close_active_tab(),
+            "open" => match words.next() {
+                Some(path) => self.open_path(Path::new(path)),
+                None => self.message = Some("open needs a path".to_string()),
+            },
+            "add" => self.keep_project(),
             "project" => match words.next() {
                 Some(name) => self.open_project(name),
                 None => self.message = Some("project needs a name".to_string()),
@@ -485,6 +472,54 @@ impl App {
             Some(index) => self.enter(index),
             None => self.message = Some(format!("no project named {name}")),
         }
+    }
+
+    fn open_path(&mut self, path: &Path) {
+        match Project::open(path) {
+            Ok(project) => {
+                let index = self.reveal(project);
+
+                self.enter(index);
+            }
+            Err(error) => self.message = Some(format_error(error)),
+        }
+    }
+
+    fn reveal(&mut self, project: Project) -> usize {
+        if let Some(index) = self
+            .workspaces
+            .iter()
+            .position(|workspace| workspace.project.path == project.path)
+        {
+            return index;
+        }
+
+        let mut project = project;
+        project.name = free_name(&self.workspaces, &project.name);
+
+        let live = self.client.sessions().unwrap_or_default();
+        let workspace = attach(&live, project, None);
+
+        self.git.add(workspace.project.path.clone());
+        self.workspaces.push(workspace);
+
+        self.workspaces.len() - 1
+    }
+
+    fn keep_project(&mut self) {
+        self.message = Some(match self.keep() {
+            Ok(name) => format!("{name} is in the project list"),
+            Err(error) => format_error(error),
+        });
+    }
+
+    fn keep(&mut self) -> Result<String> {
+        let mut registry = Registry::load()?;
+        let added = registry.register(self.workspace().project.clone())?;
+
+        registry.save()?;
+
+        Ok(added.name)
     }
 
     fn step_project(&mut self, step: isize) {
@@ -960,13 +995,55 @@ fn entry(label: &str, active: bool) -> Line<'static> {
     Line::styled(format!("{marker} {label}"), style)
 }
 
+fn attach(
+    live: &[SessionInfo],
+    project: Project,
+    restored: Option<layout::Workspace>,
+) -> Workspace {
+    let tabs: Vec<Tab> = live
+        .iter()
+        .filter(|session| session.label == project.name)
+        .map(Tab::attach)
+        .collect();
+
+    let wanted = restored.map_or(0, |workspace| workspace.active);
+    let active = wanted.min(tabs.len().saturating_sub(1));
+    let preset = tabs.is_empty().then(|| project.tabs.clone());
+
+    Workspace {
+        pending: preset,
+        project,
+        tabs,
+        active,
+        previous: active,
+    }
+}
+
+fn free_name(workspaces: &[Workspace], name: &str) -> String {
+    if position(workspaces, name).is_none() {
+        return name.to_string();
+    }
+
+    let mut suffix = 2;
+
+    loop {
+        let candidate = format!("{name}-{suffix}");
+
+        if position(workspaces, &candidate).is_none() {
+            return candidate;
+        }
+
+        suffix += 1;
+    }
+}
+
 fn position(workspaces: &[Workspace], name: &str) -> Option<usize> {
     workspaces
         .iter()
         .position(|workspace| workspace.project.name == name)
 }
 
-fn saved_layout(workspaces: &[Workspace], active: usize) -> layout::Layout {
+fn saved_layout(workspaces: &[Workspace]) -> layout::Layout {
     let saved = workspaces
         .iter()
         .map(|workspace| layout::Workspace {
@@ -975,10 +1052,7 @@ fn saved_layout(workspaces: &[Workspace], active: usize) -> layout::Layout {
         })
         .collect();
 
-    layout::Layout {
-        active: Some(workspaces[active].project.name.clone()),
-        workspaces: saved,
-    }
+    layout::Layout { workspaces: saved }
 }
 
 fn shift(position: usize, removed: usize) -> usize {
@@ -994,23 +1068,6 @@ fn wrap(current: usize, step: isize, length: usize) -> usize {
     let next = (current as isize + step).rem_euclid(length);
 
     next as usize
-}
-
-fn working_directory() -> Result<Project> {
-    let path = env::current_dir().context("could not read the working directory")?;
-
-    Ok(Project {
-        name: directory_name(&path),
-        path,
-        tabs: Vec::new(),
-    })
-}
-
-fn directory_name(path: &Path) -> String {
-    path.file_name()
-        .and_then(OsStr::to_str)
-        .unwrap_or("workspace")
-        .to_string()
 }
 
 fn cell_style(cell: &screen::Cell) -> Style {
@@ -1230,16 +1287,25 @@ mod tests {
     }
 
     #[test]
-    fn the_saved_layout_records_where_we_were_and_nothing_else() {
+    fn opening_a_directory_named_like_a_project_gets_its_own_name() {
+        let taken = [workspace("notes", 1), workspace("notes-2", 1)];
+
+        assert_eq!(free_name(&taken, "notes"), "notes-3");
+        assert_eq!(free_name(&taken, "muxlo"), "muxlo");
+    }
+
+    #[test]
+    fn the_saved_layout_records_the_tab_we_were_on_and_nothing_else() {
         let mut opened = workspace("one", 3);
         opened.select(2);
         let untouched = workspace("two", 0);
 
-        let saved = saved_layout(&[opened, untouched], 0);
+        let saved = saved_layout(&[opened, untouched]);
 
-        assert_eq!(saved.active.as_deref(), Some("one"));
+        assert_eq!(saved.workspaces[0].project, "one");
         assert_eq!(saved.workspaces[0].active, 2);
         assert_eq!(saved.workspaces[1].project, "two");
+        assert_eq!(saved.workspaces[1].active, 0);
     }
 
     #[test]
