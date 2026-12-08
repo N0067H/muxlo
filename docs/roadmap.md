@@ -183,6 +183,7 @@ touched: Claude Code took `--settings` and Codex took `-c notify=...`.
 - [x] Custom key bindings
 - [x] Git status display
 - [x] Git worktree management
+- [x] Command line completion and history
 
 Keys are data now. Every key in Normal mode and its prefixes resolves to a named `Action`, and
 `~/.config/muxlo/keys.toml` adds to or removes from the defaults. Binding an action under a different key

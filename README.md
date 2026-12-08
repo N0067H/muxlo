@@ -70,6 +70,15 @@ The command line:
 | `:close` | close the tab |
 | `:q` | quit |
 
+Any command can be shortened as far as it stays unambiguous, so `:o`, `:a`, `:p`, `:n`, `:c` and `:q` all
+reach their commands. A word that reaches none of them says so and nothing happens.
+
+`tab` completes: command names, then project names after `:project`, directories after `:open`, and
+programs on your `PATH` after `:new`. It fills in as far as every candidate agrees, and once there is
+nothing left to share each `tab` steps to the next one. The candidates sit beside what you typed.
+`up`/`down` walk back through the commands you ran, and coming back down returns the line you were
+part-way through.
+
 Every one of those is a named action, and `~/.config/muxlo/keys.toml` rebinds them:
 
 ```toml

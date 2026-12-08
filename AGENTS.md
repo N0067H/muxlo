@@ -143,6 +143,7 @@ crates/muxlo/            the client
   git.rs                 branch, dirty state and worktrees, read by running git
   app.rs                 TUI state, input modes, drawing
   app/keymap.rs          keys to named actions, and the user's overrides
+  app/prompt.rs          the command line, its history and its completions
   app/layout.rs          the tab we were on in each project
 ```
 

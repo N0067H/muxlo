@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::env;
 use std::ffi::OsStr;
-use std::mem;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -18,12 +17,14 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
 use crate::agent;
 use crate::app::keymap::{Action, Choice, Keymap, Section};
+use crate::app::prompt::Prompt;
 use crate::client::Client;
 use crate::git::Watcher;
 use crate::project::{self, Project, Registry};
 
 pub mod keymap;
 pub mod layout;
+pub mod prompt;
 
 const SIDEBAR_WIDTH: u16 = 20;
 const FRAME: Duration = Duration::from_millis(16);
@@ -56,7 +57,7 @@ struct App {
     shown: Option<SessionId>,
     checked: Instant,
     mode: Mode,
-    command: String,
+    prompt: Prompt,
     palette: Palette,
     message: Option<String>,
     quit: bool,
@@ -142,7 +143,7 @@ impl App {
             shown: None,
             checked: Instant::now(),
             mode: Mode::Insert,
-            command: String::new(),
+            prompt: Prompt::default(),
             palette: Palette::default(),
             message: None,
             quit: false,
@@ -271,7 +272,7 @@ impl App {
     fn handle_key(&mut self, key: KeyEvent) {
         if self.keymap.action(Section::Global, key) == Some(Action::ToggleMode) {
             self.mode = self.mode.toggled();
-            self.command.clear();
+            self.prompt.clear();
 
             return;
         }
@@ -396,27 +397,48 @@ impl App {
     fn edit_command(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Esc => {
-                self.command.clear();
+                self.prompt.clear();
                 self.mode = Mode::Normal(None);
             }
             KeyCode::Enter => {
-                let line = mem::take(&mut self.command);
+                let line = self.prompt.submit();
                 self.mode = Mode::Normal(None);
                 self.run_command(&line);
             }
-            KeyCode::Backspace => {
-                self.command.pop();
+            KeyCode::Tab => {
+                let names = self.project_names();
+
+                self.prompt.complete(&names);
             }
-            KeyCode::Char(character) => self.command.push(character),
+            KeyCode::Up => self.prompt.recall(-1),
+            KeyCode::Down => self.prompt.recall(1),
+            KeyCode::Backspace => self.prompt.pop(),
+            KeyCode::Char(character) => self.prompt.push(character),
             _ => {}
         }
+    }
+
+    fn project_names(&self) -> Vec<String> {
+        self.workspaces
+            .iter()
+            .map(|workspace| workspace.project.name.clone())
+            .collect()
     }
 
     fn run_command(&mut self, line: &str) {
         let mut words = line.split_whitespace();
 
-        let Some(command) = words.next() else {
+        let Some(word) = words.next() else {
             return;
+        };
+
+        let command = match prompt::resolve(word) {
+            Ok(command) => command,
+            Err(error) => {
+                self.message = Some(format_error(error));
+
+                return;
+            }
         };
 
         match command {
@@ -436,8 +458,8 @@ impl App {
                 Some(name) => self.open_project(name),
                 None => self.message = Some("project needs a name".to_string()),
             },
-            "quit" | "q" => self.quit = true,
-            other => self.message = Some(format!("unknown command: {other}")),
+            "quit" => self.quit = true,
+            _ => {}
         }
     }
 }
@@ -772,13 +794,16 @@ impl App {
         let badge = badge(self.mode);
 
         if self.mode == Mode::Command {
-            let prompt = format!(" :{}", self.command);
-            let column = area.x + (badge.width() + prompt.chars().count()) as u16;
+            let typed = format!(" :{}", self.prompt.text());
+            let column = area.x + (badge.width() + typed.chars().count()) as u16;
 
-            frame.render_widget(
-                Paragraph::new(Line::from(vec![badge, Span::raw(prompt)])),
-                area,
-            );
+            let mut spans = vec![badge, Span::raw(typed)];
+
+            if let Some(offered) = offered(self.prompt.candidates()) {
+                spans.push(Span::styled(offered, Style::default().fg(Color::DarkGray)));
+            }
+
+            frame.render_widget(Paragraph::new(Line::from(spans)), area);
             frame.set_cursor_position(Position::new(
                 column.min(area.right().saturating_sub(1)),
                 area.y,
@@ -1017,6 +1042,14 @@ fn attach(
         active,
         previous: active,
     }
+}
+
+fn offered(candidates: &[String]) -> Option<String> {
+    if candidates.len() < 2 {
+        return None;
+    }
+
+    Some(format!("   {}", candidates.join("  ")))
 }
 
 fn free_name(workspaces: &[Workspace], name: &str) -> String {

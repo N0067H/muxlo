@@ -588,6 +588,20 @@ Through the real binary with `XDG_CONFIG_HOME` pointed at a scratch directory:
 - no `.pending` file is left behind
 - `muxlo` with no command still opens the workspace
 
+The command line, driven through a real pty at 100x24:
+
+- `:o`, `:p`, `:n`, `:a` and `:q` reached open, project, new, add and quit
+- `:teleport` answered `teleport is not a command` and changed nothing
+- `:pro` + tab became `:project ` outright, since nothing else starts that way
+- `:` + tab offered `open  add  project  new  close  quit` and took the first
+- `:project ` + tab stepped through `repo`, `repo-review`, `plain2` and wrapped
+- `:open ~/dev/mu` + tab became `~/dev/muxlo/`, tilde kept as typed, and a second tab went on to
+  complete inside it
+- `:new cla` + tab offered the `clang*` programs on PATH
+- after running two commands, up walked back through both and stopped at the oldest
+- a recalled line ran on enter
+- up then down gave back the half-typed line that was there before
+
 Opening directories, driven through a real pty at 100x24:
 
 - `muxlo` in an unregistered directory opened it, named it after the directory, and spawned a shell there
