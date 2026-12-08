@@ -79,11 +79,16 @@ not reachable from the TUI. That waits for a later milestone.
 
 ## M3 - Projects
 
-- [ ] Read and write `~/.config/muxlo/` (TOML)
-- [ ] `muxlo project add|list|remove`
+- [x] Read and write `~/.config/muxlo/` (TOML)
+- [x] `muxlo project add|list|remove`
 - [ ] Project sidebar and project switching
 - [ ] Tab layout and working directory per project
 - [ ] Save and restore the tab layout (the layout, not the processes)
+
+The project list lives in `projects.toml`, written through a temporary file and a rename so a crash never
+truncates it. A file we cannot parse is reported and left alone, never replaced.
+The tab layout gets its own file when the sidebar lands, so saving a layout on exit cannot touch the list
+the user edits by hand.
 
 Done when:
 - [ ] Three projects are registered and each one keeps its tab processes alive across switches

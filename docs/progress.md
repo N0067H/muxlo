@@ -6,22 +6,28 @@ Last updated: 2026-12-07
 
 M2 - Workspace TUI is done. `muxlo` now starts a real interface: a sidebar with the tab list, the active
 session's screen in the main pane, and a status line. Tabs open, switch, and close with the keyboard alone.
-M3 is next.
+
+M3 - Projects is half done. The project list is on disk and `muxlo project add|list|remove` works.
+The sidebar and project switching are next, and they are what the M3 done conditions ask for.
 
 ## What is really in the repo
 
 ```text
-src/lib.rs               pub mod app, pub mod session
+src/lib.rs               module declarations
+src/main.rs              calls cli::run
+src/cli.rs               clap commands and dispatch
+src/config.rs            read and write ~/.config/muxlo
+src/project.rs           Project, Registry - the project list
 src/app.rs               TUI state, input modes, key encoding, drawing
 src/session.rs           Manager, Session, SessionConfig, TerminalSize, the reader thread
 src/session/screen.rs    Screen, Cell, Color, Style, Cursor - the snapshot `app` reads
-src/main.rs              calls app::run
 examples/screen_dump.rs  runs a real program and prints the screen it drew
 tests/session_cleanup.rs runs alone so the descriptor count is not disturbed
 .github/workflows/ci.yml
 ```
 
-Dependencies: `alacritty_terminal` 0.26.0, `portable-pty` 0.9.0, `ratatui` 0.30.2, `serde` 1, `anyhow`.
+Dependencies: `alacritty_terminal` 0.26.0, `portable-pty` 0.9.0, `ratatui` 0.30.2, `clap` 4 (derive),
+`toml` 1, `serde` 1, `anyhow`.
 Crossterm comes in through `ratatui::crossterm`, so there is only one crossterm version to keep straight.
 
 ## Done
@@ -35,6 +41,7 @@ Crossterm comes in through `ratatui::crossterm`, so there is only one crossterm 
 - Added `session::Manager`, which hands out ids and owns the sessions
 - Defined `session::screen::Screen` and made it the only way out of the parser
 - Built `app`: the Ratatui interface, three input modes, tabs, and key encoding
+- Built `config` and `project`: the project list on disk, plus `muxlo project add|list|remove`
 
 ## How a session is put together
 
@@ -87,10 +94,34 @@ rest get `ESC [ A`.
 A tab closes itself when its program exits. When the last tab goes, muxlo exits. Starting a program that
 does not exist leaves a message in the status line instead of bringing the interface down.
 
+## Where the config lives
+
+`config::dir` takes `$XDG_CONFIG_HOME/muxlo` when that is set and not empty, and falls back to
+`$HOME/.config/muxlo`. No crate for five lines of path building.
+
+`config::write` serializes, writes `<name>.pending`, then renames it over the real file. A crash in the
+middle leaves the old file whole. `config::read` treats a missing file as the default value, so a fresh
+install needs no setup, but a file it cannot parse is an error that names the file. We never overwrite
+something the user hand-edited just because we could not read it.
+
+`project::Registry` is the list itself. `add` canonicalizes the path, refuses anything that is not a
+directory, takes the directory name when no `--name` is given, and refuses a name already in the list.
+`remove` hands the project back so the caller can report what went.
+
+```toml
+[[project]]
+name = "muxlo"
+path = "/home/noobth/dev/muxlo"
+```
+
+The tab layout is not in this file. It gets its own file when the sidebar lands, so writing a layout on
+exit can never damage the list the user edits by hand.
+
 ## Next
 
-M3 - Projects. Start with `~/.config/muxlo/` and the TOML read and write path, then the project sidebar.
-`serde` is already in the tree for the snapshot, so only the TOML crate is missing.
+M3 - Projects, second half. The sidebar splits into a project list and a tab list, project switching keeps
+each project's sessions alive, and the tab layout goes to its own file under `~/.config/muxlo/`.
+That is what the M3 done conditions actually measure.
 
 ## Things to keep in mind
 
@@ -109,8 +140,8 @@ M3 - Projects. Start with `~/.config/muxlo/` and the TOML read and write path, t
 ## Checks we ran
 
 `cargo +nightly fmt`, `cargo clippy -- -D warnings`, and `cargo test` all pass.
-Seventeen tests: ten on `session`, six on `app`, plus the descriptor and child-process check that runs in
-its own process.
+Twenty-three tests: ten on `session`, six on `app`, six on `project`, plus the descriptor and child-process
+check that runs in its own process.
 
 By hand, through `examples/screen_dump.rs` driving the built `muxlo` binary inside a real pty:
 
@@ -127,6 +158,18 @@ Through a pty harness that reads the bytes muxlo writes:
 - colored and bold output reaches the outer terminal as `SGR` (`1`, `38;5;1`, `48;5;2`)
 - on `q` the alternate screen is left and `stty` reports `icanon echo` again
 - a build that panics right after `ratatui::try_init` also leaves the alternate screen and raw mode off
+
+Through the real binary with `XDG_CONFIG_HOME` pointed at a scratch directory:
+
+- `project list` on a fresh install prints nothing and exits 0
+- `project add` with no path registers the working directory under its directory name
+- `project add <path>` and `--name` both work, and the file on disk is the `[[project]]` list above
+- a duplicate name, a missing directory, a file instead of a directory, and removing a name that is not
+  there all fail with a message and a non-zero exit, and none of them change the file
+- a `projects.toml` full of garbage is reported with the parse error and left exactly as it was
+- with `XDG_CONFIG_HOME` unset the list lands in `$HOME/.config/muxlo/projects.toml`
+- no `.pending` file is left behind
+- `muxlo` with no command still opens the workspace
 
 Earlier, through `examples/screen_dump.rs` on `session` alone:
 

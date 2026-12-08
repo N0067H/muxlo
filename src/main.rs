@@ -1,7 +1,7 @@
 use anyhow::Result;
 
-use muxlo::app;
+use muxlo::cli;
 
 fn main() -> Result<()> {
-    app::run()
+    cli::run()
 }
