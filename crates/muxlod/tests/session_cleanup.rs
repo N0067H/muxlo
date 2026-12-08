@@ -1,6 +1,7 @@
 use std::fs;
 
-use muxlo::session::{Session, SessionConfig, TerminalSize};
+use muxlo_protocol::screen::TerminalSize;
+use muxlod::session::{Session, SessionConfig};
 
 const SIZE: TerminalSize = TerminalSize { rows: 6, cols: 20 };
 
@@ -30,7 +31,7 @@ fn start(script: &str) -> Session {
     let mut config = SessionConfig::new("sh", SIZE);
     config.args = vec!["-c".to_string(), script.to_string()];
 
-    Session::spawn(config).expect("the shell should start")
+    Session::spawn("test".to_string(), config).expect("the shell should start")
 }
 
 #[cfg(target_os = "linux")]

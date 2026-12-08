@@ -1,0 +1,9 @@
+[package]
+name = "muxlo-protocol"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+postcard.workspace = true
+serde.workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "muxlo"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+muxlo-protocol.workspace = true
+
+anyhow.workspace = true
+clap.workspace = true
+ratatui.workspace = true
+serde.workspace = true
+toml.workspace = true

@@ -9,24 +9,17 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use anyhow::{Context, Result, anyhow};
+use muxlo_protocol::message::SessionId;
+use muxlo_protocol::screen::{Screen, TerminalSize};
 use portable_pty::{
     Child, ChildKiller, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system,
 };
-use serde::{Deserialize, Serialize};
-
-use crate::session::screen::Screen;
 
 pub mod screen;
 
 pub const DEFAULT_SCROLLBACK: usize = 10_000;
 
 const READ_BUFFER: usize = 8192;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalSize {
-    pub rows: u16,
-    pub cols: u16,
-}
 
 #[derive(Debug, Clone)]
 pub struct SessionConfig {
@@ -37,9 +30,6 @@ pub struct SessionConfig {
     pub size: TerminalSize,
     pub scrollback: usize,
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct SessionId(u64);
 
 #[derive(Default)]
 pub struct Manager {
@@ -52,8 +42,8 @@ impl Manager {
         Self::default()
     }
 
-    pub fn spawn(&mut self, config: SessionConfig) -> Result<SessionId> {
-        let session = Session::spawn(config)?;
+    pub fn spawn(&mut self, label: String, config: SessionConfig) -> Result<SessionId> {
+        let session = Session::spawn(label, config)?;
 
         self.last_id += 1;
         let id = SessionId(self.last_id);
@@ -79,18 +69,20 @@ impl Manager {
 }
 
 pub struct Session {
+    pub label: String,
+    pub config: SessionConfig,
     master: Box<dyn MasterPty + Send>,
     writer: Mutex<Box<dyn Write + Send>>,
-    terminal: Arc<Mutex<Term<VoidListener>>>,
+    terminal: Arc<Mutex<Display>>,
     reaper: Arc<Mutex<Reaper>>,
     exit: Arc<ExitSlot>,
     size: Mutex<TerminalSize>,
 }
 
 impl Session {
-    pub fn spawn(config: SessionConfig) -> Result<Self> {
+    pub fn spawn(label: String, config: SessionConfig) -> Result<Self> {
         let pair = native_pty_system()
-            .openpty(config.size.into())
+            .openpty(pty_size(config.size))
             .context("could not open a pty")?;
 
         let child = pair
@@ -113,14 +105,17 @@ impl Session {
             .take_writer()
             .context("could not write to the pty")?;
 
-        let terminal = Arc::new(Mutex::new(Term::new(
-            Config {
-                scrolling_history: config.scrollback,
-                ..Config::default()
-            },
-            &config.size,
-            VoidListener,
-        )));
+        let terminal = Arc::new(Mutex::new(Display {
+            term: Term::new(
+                Config {
+                    scrolling_history: config.scrollback,
+                    ..Config::default()
+                },
+                &Grid(config.size),
+                VoidListener,
+            ),
+            revision: 1,
+        }));
         let exit = Arc::new(ExitSlot::default());
 
         thread::Builder::new()
@@ -134,12 +129,14 @@ impl Session {
             .context("could not start the pty reader thread")?;
 
         Ok(Self {
+            label,
             master: pair.master,
             writer: Mutex::new(writer),
             terminal,
             reaper,
             exit,
             size: Mutex::new(config.size),
+            config,
         })
     }
 
@@ -161,13 +158,17 @@ impl Session {
 
     pub fn resize(&self, size: TerminalSize) -> Result<()> {
         self.master
-            .resize(size.into())
+            .resize(pty_size(size))
             .context("could not resize the pty")?;
 
-        self.terminal
+        let mut display = self
+            .terminal
             .lock()
-            .map_err(|_| anyhow!("the terminal state is poisoned"))?
-            .resize(size);
+            .map_err(|_| anyhow!("the terminal state is poisoned"))?;
+
+        display.term.resize(Grid(size));
+        display.revision += 1;
+        drop(display);
 
         *self
             .size
@@ -184,13 +185,17 @@ impl Session {
             .map_err(|_| anyhow!("the session size is poisoned"))
     }
 
-    pub fn screen(&self) -> Result<Screen> {
-        let terminal = self
+    pub fn screen(&self, since: u64) -> Result<Option<Screen>> {
+        let display = self
             .terminal
             .lock()
             .map_err(|_| anyhow!("the terminal state is poisoned"))?;
 
-        Ok(screen::capture(&terminal))
+        if display.revision == since {
+            return Ok(None);
+        }
+
+        Ok(Some(screen::capture(&display.term, display.revision)))
     }
 
     pub fn exit_status(&self) -> Result<Option<ExitStatus>> {
@@ -252,35 +257,40 @@ impl SessionConfig {
     }
 }
 
-impl Dimensions for TerminalSize {
+struct Grid(TerminalSize);
+
+impl Dimensions for Grid {
     fn total_lines(&self) -> usize {
-        self.rows as usize
+        self.0.rows as usize
     }
 
     fn screen_lines(&self) -> usize {
-        self.rows as usize
+        self.0.rows as usize
     }
 
     fn columns(&self) -> usize {
-        self.cols as usize
+        self.0.cols as usize
     }
 }
 
-impl From<TerminalSize> for PtySize {
-    fn from(size: TerminalSize) -> Self {
-        Self {
-            rows: size.rows,
-            cols: size.cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        }
+fn pty_size(size: TerminalSize) -> PtySize {
+    PtySize {
+        rows: size.rows,
+        cols: size.cols,
+        pixel_width: 0,
+        pixel_height: 0,
     }
+}
+
+struct Display {
+    term: Term<VoidListener>,
+    revision: u64,
 }
 
 fn pump(
     mut reader: Box<dyn Read + Send>,
     mut child: Box<dyn Child + Send + Sync>,
-    terminal: &Mutex<Term<VoidListener>>,
+    terminal: &Mutex<Display>,
     exit: &ExitSlot,
     reaper: &Mutex<Reaper>,
 ) {
@@ -291,11 +301,12 @@ fn pump(
         match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => {
-                let Ok(mut terminal) = terminal.lock() else {
+                let Ok(mut display) = terminal.lock() else {
                     break;
                 };
 
-                parser.advance(&mut *terminal, &buffer[..read]);
+                parser.advance(&mut display.term, &buffer[..read]);
+                display.revision += 1;
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
             Err(_) => break,
@@ -370,6 +381,8 @@ impl ExitSlot {
 
 #[cfg(test)]
 mod tests {
+    use muxlo_protocol::screen::{Color, Cursor};
+
     use super::*;
 
     const SMALL: TerminalSize = TerminalSize { rows: 6, cols: 20 };
@@ -438,7 +451,7 @@ mod tests {
         let session = run("printf 'ab\\355\\225\\234c'", SMALL);
         session.wait().expect("the shell should exit");
 
-        let snapshot = session.screen().expect("the screen should be readable");
+        let snapshot = snapshot(&session);
         let cells: Vec<char> = snapshot.row(0)[..5].iter().map(|cell| cell.ch).collect();
 
         assert_eq!(cells, vec!['a', 'b', '\u{d55c}', ' ', 'c']);
@@ -449,15 +462,15 @@ mod tests {
         let session = run("printf '\\033[1;31mred\\033[0m.'", SMALL);
         session.wait().expect("the shell should exit");
 
-        let snapshot = session.screen().expect("the screen should be readable");
+        let snapshot = snapshot(&session);
         let colored = snapshot.row(0)[0];
         let plain = snapshot.row(0)[3];
 
         assert_eq!(colored.ch, 'r');
-        assert_eq!(colored.fg, screen::Color::Indexed(1));
+        assert_eq!(colored.fg, Color::Indexed(1));
         assert!(colored.style.bold);
 
-        assert_eq!(plain.fg, screen::Color::Default);
+        assert_eq!(plain.fg, Color::Default);
         assert!(!plain.style.bold);
     }
 
@@ -466,9 +479,9 @@ mod tests {
         let session = run("printf 'hi'", SMALL);
         session.wait().expect("the shell should exit");
 
-        let snapshot = session.screen().expect("the screen should be readable");
+        let snapshot = snapshot(&session);
 
-        assert_eq!(snapshot.cursor, Some(screen::Cursor { row: 0, col: 2 }));
+        assert_eq!(snapshot.cursor, Some(Cursor { row: 0, col: 2 }));
     }
 
     #[test]
@@ -486,10 +499,10 @@ mod tests {
         let mut manager = Manager::new();
 
         let first = manager
-            .spawn(script("printf first"))
+            .spawn("test".to_string(), script("printf first"))
             .expect("the shell should start");
         let second = manager
-            .spawn(script("printf second"))
+            .spawn("test".to_string(), script("printf second"))
             .expect("the shell should start");
 
         assert_ne!(first, second);
@@ -517,7 +530,7 @@ mod tests {
     fn removing_a_session_takes_it_out_of_the_registry() {
         let mut manager = Manager::new();
         let id = manager
-            .spawn(script("exec sleep 30"))
+            .spawn("test".to_string(), script("exec sleep 30"))
             .expect("the shell should start");
 
         let session = manager
@@ -532,7 +545,8 @@ mod tests {
     }
 
     fn run(source: &str, size: TerminalSize) -> Session {
-        Session::spawn(script_with_size(source, size)).expect("the shell should start")
+        Session::spawn("test".to_string(), script_with_size(source, size))
+            .expect("the shell should start")
     }
 
     fn script(source: &str) -> SessionConfig {
@@ -546,10 +560,18 @@ mod tests {
         config
     }
 
+    fn snapshot(session: &Session) -> Screen {
+        session
+            .screen(0)
+            .expect("the screen should be readable")
+            .expect("revision 0 is never current")
+    }
+
     fn row(session: &Session, line: u16) -> String {
         session
-            .screen()
+            .screen(0)
             .expect("the screen should be readable")
+            .expect("revision 0 is never current")
             .text(line)
     }
 }

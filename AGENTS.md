@@ -69,32 +69,49 @@ We keep `portable-pty` for the PTY. `alacritty_terminal` ships its own `tty` mod
 
 ### Modules
 
+Since M4 this is a workspace of three crates.
+
 ```text
-src/
-  main.rs            entry point
-  lib.rs             module declarations
-  cli.rs             clap commands and dispatch
-  config.rs          read and write ~/.config/muxlo
-  project.rs         add, list, and switch projects
-  session.rs         PTYs, child processes, terminal screen state, session registry
-  session/screen.rs  the serializable screen snapshot app reads
-  app.rs             TUI state, input modes, drawing
-  agent.rs           agent events and state tracking (M5)
+crates/muxlo-protocol/   shared wire types, no terminal and no interface
+  screen.rs              the screen snapshot the client draws
+  message.rs             requests, responses, ids
+  frame.rs               length-prefixed frames, size limit, version
+  socket.rs              where the socket lives and who may reach it
+
+crates/muxlod/           the daemon, the only thing that touches a pty
+  main.rs                entry point
+  server.rs              listener and client threads
+  session.rs             PTYs, child processes, terminal screen state, session registry
+  session/screen.rs      parser grid to protocol screen
+  agent.rs               agent events and state tracking (M5)
+
+crates/muxlo/            the client
+  main.rs                entry point
+  cli.rs                 clap commands and dispatch
+  client.rs              talks to the daemon
+  config.rs              read and write ~/.config/muxlo
+  project.rs             add, list, and switch projects
+  app.rs                 TUI state, input modes, drawing
+  app/layout.rs          the saved tab layout
 ```
+
+`muxlo` must not depend on `muxlod`. The protocol crate must stay free of `alacritty_terminal` and
+`ratatui`, so neither side carries the other's weight.
 
 No `mod.rs`. A module that grows submodules becomes `name.rs` next to a `name/` directory.
 
-Do not split into crates until a boundary is real. When there is a clear reason to split, move it then.
+Do not add a fourth crate until a boundary is real. When there is a clear reason to split, move it then.
 
 ### The ownership rule
 
 This one rule is what makes the M4 daemon work a move instead of a rewrite.
 
 - Only the `session` module touches PTY file descriptors, child process handles, and terminal parser state.
-- `app` talks to `session` through its command and event types only. It never gets a PTY handle and never writes bytes itself.
-- Keep those command and event types as plain data we can serialize. At M4 the same types become the IPC messages.
+- `app` talks to `session` through its command types only. It never gets a PTY handle and never writes bytes itself.
+- Keep those command types as plain data we can serialize. They are the IPC messages.
 
-This is not a hook for some maybe-future. The daemon is already on the roadmap, so this is a cost we pay now.
+This paid off at M4. The move into `muxlod` changed who calls `session`, not what `session` is, and `app`
+needed no new concepts because it already read nothing but a serializable `Screen`.
 Nothing else gets an abstraction. No traits, generics, or wrappers until we have a real need.
 
 ### Memory vs disk

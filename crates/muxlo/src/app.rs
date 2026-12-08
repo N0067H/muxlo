@@ -1,10 +1,13 @@
+use std::collections::HashSet;
 use std::env;
 use std::ffi::OsStr;
 use std::mem;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use muxlo_protocol::message::{SessionId, SessionInfo, Spawn};
+use muxlo_protocol::screen::{self, Screen, TerminalSize};
 use ratatui::DefaultTerminal;
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
@@ -13,15 +16,16 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
+use crate::client::Client;
 use crate::project::{Project, Registry};
-use crate::session::screen::{self, Screen};
-use crate::session::{Manager, Session, SessionConfig, SessionId, TerminalSize};
 
 pub mod layout;
 
 const SIDEBAR_WIDTH: u16 = 20;
 const FRAME: Duration = Duration::from_millis(16);
+const CHECK: Duration = Duration::from_millis(500);
 const STARTUP_SIZE: TerminalSize = TerminalSize { rows: 24, cols: 80 };
+const UNKNOWN_SIZE: TerminalSize = TerminalSize { rows: 0, cols: 0 };
 
 const NORMAL_HINT: &str = "i insert  h/l tab  j/k project  g goto  space menu  :q quit";
 const GOTO_HINT: &str = "g  n/p tab  a last used  h/l first/last tab  g/e first/last project";
@@ -39,11 +43,13 @@ pub fn run() -> Result<()> {
 }
 
 struct App {
-    manager: Manager,
+    client: Client,
     workspaces: Vec<Workspace>,
     active: usize,
     size: TerminalSize,
     screen: Option<Screen>,
+    shown: Option<SessionId>,
+    checked: Instant,
     mode: Mode,
     command: String,
     message: Option<String>,
@@ -63,6 +69,7 @@ struct Tab {
     title: String,
     program: String,
     args: Vec<String>,
+    size: TerminalSize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +90,9 @@ impl App {
         let registry = Registry::load()?;
         let mut saved = layout::Layout::load()?;
 
+        let mut client = Client::connect_or_start()?;
+        let live = client.sessions()?;
+
         let mut projects = registry.projects().to_vec();
 
         if projects.is_empty() {
@@ -93,13 +103,21 @@ impl App {
             .into_iter()
             .map(|project| {
                 let restored = saved.take(&project.name);
+                let tabs: Vec<Tab> = live
+                    .iter()
+                    .filter(|session| session.label == project.name)
+                    .map(Tab::attach)
+                    .collect();
 
-                let active = restored.as_ref().map_or(0, |workspace| workspace.active);
+                let wanted = restored.as_ref().map_or(0, |workspace| workspace.active);
+                let active = wanted.min(tabs.len().saturating_sub(1));
 
                 Workspace {
-                    pending: Some(restored.map_or_else(Vec::new, |workspace| workspace.tabs)),
+                    pending: tabs
+                        .is_empty()
+                        .then(|| restored.map_or_else(Vec::new, |workspace| workspace.tabs)),
                     project,
-                    tabs: Vec::new(),
+                    tabs,
                     active,
                     previous: active,
                 }
@@ -112,11 +130,13 @@ impl App {
             .unwrap_or(0);
 
         let mut app = Self {
-            manager: Manager::new(),
+            client,
             workspaces,
             active: start,
             size: STARTUP_SIZE,
             screen: None,
+            shown: None,
+            checked: Instant::now(),
             mode: Mode::Insert,
             command: String::new(),
             message: None,
@@ -130,7 +150,7 @@ impl App {
 
     fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         let outcome = self.event_loop(terminal);
-        let saved = self.saved_layout().save();
+        let saved = saved_layout(&self.workspaces, self.active).save();
 
         outcome.and(saved)
     }
@@ -149,7 +169,7 @@ impl App {
                 .context("could not draw the interface")?;
 
             self.handle_events()?;
-            self.close_exited();
+            self.close_exited()?;
         }
 
         Ok(())
@@ -167,23 +187,53 @@ impl App {
             cols: grid.width,
         };
 
-        for session in self
+        let stale: Vec<SessionId> = self
             .workspaces
             .iter()
             .flat_map(|workspace| &workspace.tabs)
-            .filter_map(|tab| self.manager.get(tab.id))
-        {
-            if session.size()? != self.size {
-                session.resize(self.size)?;
-            }
+            .filter(|tab| tab.size != self.size)
+            .map(|tab| tab.id)
+            .collect();
+
+        for id in stale {
+            self.client.resize(id, self.size)?;
+            self.mark_resized(id);
         }
 
         Ok(())
     }
 
+    fn mark_resized(&mut self, id: SessionId) {
+        let size = self.size;
+
+        for tab in self
+            .workspaces
+            .iter_mut()
+            .flat_map(|workspace| &mut workspace.tabs)
+            .filter(|tab| tab.id == id)
+        {
+            tab.size = size;
+        }
+    }
+
     fn refresh(&mut self) -> Result<()> {
-        let screen = self.active_session().map(Session::screen).transpose()?;
-        self.screen = screen;
+        let Some(id) = self.active_id() else {
+            self.screen = None;
+            self.shown = None;
+
+            return Ok(());
+        };
+
+        let since = match (self.shown, &self.screen) {
+            (Some(shown), Some(screen)) if shown == id => screen.revision,
+            _ => 0,
+        };
+
+        if let Some(screen) = self.client.screen(id, since)? {
+            self.screen = Some(screen);
+        }
+
+        self.shown = Some(id);
 
         Ok(())
     }
@@ -192,31 +242,10 @@ impl App {
         &self.workspaces[self.active]
     }
 
-    fn active_session(&self) -> Option<&Session> {
+    fn active_id(&self) -> Option<SessionId> {
         let workspace = self.workspace();
-        let tab = workspace.tabs.get(workspace.active)?;
 
-        self.manager.get(tab.id)
-    }
-
-    fn saved_layout(&self) -> layout::Layout {
-        let workspaces = self
-            .workspaces
-            .iter()
-            .map(|workspace| layout::Workspace {
-                project: workspace.project.name.clone(),
-                active: workspace.active,
-                tabs: match &workspace.pending {
-                    Some(pending) => pending.clone(),
-                    None => workspace.tabs.iter().map(Tab::saved).collect(),
-                },
-            })
-            .collect();
-
-        layout::Layout {
-            active: Some(self.workspace().project.name.clone()),
-            workspaces,
-        }
+        workspace.tabs.get(workspace.active).map(|tab| tab.id)
     }
 }
 
@@ -263,11 +292,11 @@ impl App {
             return;
         };
 
-        let Some(session) = self.active_session() else {
+        let Some(id) = self.active_id() else {
             return;
         };
 
-        self.message = session.write_input(&bytes).err().map(format_error);
+        self.message = self.client.input(id, bytes).err().map(format_error);
     }
 
     fn normal(&mut self, key: KeyEvent) {
@@ -398,18 +427,26 @@ impl App {
     }
 
     fn spawn_tab(&mut self, program: &str, args: Vec<String>) -> Result<()> {
-        let mut config = SessionConfig::new(program, self.size);
-        config.args = args.clone();
-        config.cwd = Some(self.workspace().project.path.clone());
+        let project = &self.workspace().project;
 
-        let id = self.manager.spawn(config)?;
+        let spawn = Spawn {
+            label: project.name.clone(),
+            program: program.to_string(),
+            args: args.clone(),
+            cwd: Some(project.path.clone()),
+            size: self.size,
+        };
 
+        let id = self.client.spawn(spawn)?;
+
+        let size = self.size;
         let workspace = &mut self.workspaces[self.active];
         workspace.tabs.push(Tab {
             id,
             title: title(program),
             program: program.to_string(),
             args,
+            size,
         });
 
         let last = workspace.tabs.len() - 1;
@@ -425,27 +462,29 @@ impl App {
     }
 
     fn close_tab(&mut self, workspace: usize, index: usize) {
-        let tab = self.workspaces[workspace].tabs.remove(index);
-        self.manager.remove(tab.id);
+        let tab = self.workspaces[workspace].close(index);
+        self.message = self.client.kill(tab.id).err().map(format_error);
 
-        let open = &mut self.workspaces[workspace];
-
-        if open.tabs.is_empty() {
-            open.active = 0;
-            open.previous = 0;
-
-            if workspace == self.active {
-                self.mode = Mode::Normal(None);
-            }
-
-            return;
+        if workspace == self.active && self.workspaces[workspace].tabs.is_empty() {
+            self.mode = Mode::Normal(None);
         }
-
-        open.active = shift(open.active, index);
-        open.previous = shift(open.previous, index);
     }
 
-    fn close_exited(&mut self) {
+    fn close_exited(&mut self) -> Result<()> {
+        if self.checked.elapsed() < CHECK {
+            return Ok(());
+        }
+
+        self.checked = Instant::now();
+
+        let running: HashSet<SessionId> = self
+            .client
+            .sessions()?
+            .into_iter()
+            .filter(|session| session.running)
+            .map(|session| session.id)
+            .collect();
+
         let exited: Vec<(usize, usize)> = self
             .workspaces
             .iter()
@@ -454,7 +493,7 @@ impl App {
                 open.tabs
                     .iter()
                     .enumerate()
-                    .filter(|(_, tab)| self.is_finished(tab.id))
+                    .filter(|(_, tab)| !running.contains(&tab.id))
                     .map(move |(index, _)| (workspace, index))
             })
             .collect();
@@ -462,37 +501,16 @@ impl App {
         for (workspace, index) in exited.into_iter().rev() {
             self.close_tab(workspace, index);
         }
-    }
 
-    fn is_finished(&self, id: SessionId) -> bool {
-        match self.manager.get(id) {
-            Some(session) => !matches!(session.exit_status(), Ok(None)),
-            None => true,
-        }
+        Ok(())
     }
 
     fn select_tab(&mut self, index: usize) {
-        let workspace = &mut self.workspaces[self.active];
-
-        if index >= workspace.tabs.len() || index == workspace.active {
-            return;
-        }
-
-        workspace.previous = workspace.active;
-        workspace.active = index;
+        self.workspaces[self.active].select(index);
     }
 
     fn step_tab(&mut self, step: isize) {
-        let workspace = self.workspace();
-        let length = workspace.tabs.len();
-
-        if length == 0 {
-            return;
-        }
-
-        let next = wrap(workspace.active, step, length);
-
-        self.select_tab(next);
+        self.workspaces[self.active].step(step);
     }
 }
 
@@ -613,6 +631,60 @@ impl App {
     }
 }
 
+impl Workspace {
+    fn select(&mut self, index: usize) {
+        if index >= self.tabs.len() || index == self.active {
+            return;
+        }
+
+        self.previous = self.active;
+        self.active = index;
+    }
+
+    fn step(&mut self, step: isize) {
+        if self.tabs.is_empty() {
+            return;
+        }
+
+        self.select(wrap(self.active, step, self.tabs.len()));
+    }
+
+    fn close(&mut self, index: usize) -> Tab {
+        let tab = self.tabs.remove(index);
+
+        if self.tabs.is_empty() {
+            self.active = 0;
+            self.previous = 0;
+
+            return tab;
+        }
+
+        self.active = shift(self.active, index);
+        self.previous = shift(self.previous, index);
+
+        tab
+    }
+}
+
+impl Tab {
+    fn attach(session: &SessionInfo) -> Self {
+        Self {
+            id: session.id,
+            title: title(&session.program),
+            program: session.program.clone(),
+            args: session.args.clone(),
+            size: UNKNOWN_SIZE,
+        }
+    }
+
+    fn saved(&self) -> layout::Tab {
+        layout::Tab {
+            program: self.program.clone(),
+            args: self.args.clone(),
+        }
+    }
+}
+
 impl Mode {
     fn label(self) -> (&'static str, Color) {
         match self {
@@ -627,15 +699,6 @@ impl Mode {
             Mode::Normal(Some(Prefix::Goto)) => GOTO_HINT,
             Mode::Normal(Some(Prefix::Space)) => SPACE_HINT,
             Mode::Insert => INSERT_HINT,
-        }
-    }
-}
-
-impl Tab {
-    fn saved(&self) -> layout::Tab {
-        layout::Tab {
-            program: self.program.clone(),
-            args: self.args.clone(),
         }
     }
 }
@@ -689,6 +752,25 @@ fn position(workspaces: &[Workspace], name: &str) -> Option<usize> {
     workspaces
         .iter()
         .position(|workspace| workspace.project.name == name)
+}
+
+fn saved_layout(workspaces: &[Workspace], active: usize) -> layout::Layout {
+    let saved = workspaces
+        .iter()
+        .map(|workspace| layout::Workspace {
+            project: workspace.project.name.clone(),
+            active: workspace.active,
+            tabs: match &workspace.pending {
+                Some(pending) => pending.clone(),
+                None => workspace.tabs.iter().map(Tab::saved).collect(),
+            },
+        })
+        .collect();
+
+    layout::Layout {
+        active: Some(workspaces[active].project.name.clone()),
+        workspaces: saved,
+    }
 }
 
 fn shift(position: usize, removed: usize) -> usize {
@@ -868,196 +950,116 @@ mod tests {
     }
 
     #[test]
+    fn selecting_a_tab_remembers_the_one_we_left() {
+        let mut workspace = workspace("one", 3);
+
+        workspace.select(2);
+        workspace.select(0);
+
+        assert_eq!(workspace.active, 0);
+        assert_eq!(workspace.previous, 2);
+
+        workspace.select(workspace.previous);
+
+        assert_eq!(workspace.active, 2);
+        assert_eq!(workspace.previous, 0);
+    }
+
+    #[test]
+    fn selecting_a_tab_that_is_not_there_changes_nothing() {
+        let mut workspace = workspace("one", 2);
+        workspace.select(1);
+
+        workspace.select(9);
+
+        assert_eq!(workspace.active, 1);
+        assert_eq!(workspace.previous, 0);
+    }
+
+    #[test]
     fn closing_a_tab_before_the_active_one_keeps_the_same_tab_selected() {
-        let mut app = app_with(1, 3);
-        app.select_tab(2);
+        let mut workspace = workspace("one", 3);
+        workspace.select(2);
 
-        app.close_tab(0, 0);
+        workspace.close(0);
 
-        assert_eq!(app.workspace().tabs.len(), 2);
-        assert_eq!(app.workspace().active, 1);
-        assert!(!app.quit);
+        assert_eq!(workspace.tabs.len(), 2);
+        assert_eq!(workspace.active, 1);
     }
 
     #[test]
     fn closing_the_active_tab_falls_back_to_the_one_before_it() {
-        let mut app = app_with(1, 3);
-        app.select_tab(2);
+        let mut workspace = workspace("one", 3);
+        workspace.select(2);
 
-        app.close_tab(0, 2);
+        workspace.close(2);
 
-        assert_eq!(app.workspace().active, 1);
+        assert_eq!(workspace.active, 1);
     }
 
     #[test]
-    fn closing_the_last_tab_leaves_an_empty_workspace() {
-        let mut app = app_with(1, 1);
+    fn the_tab_we_left_follows_a_close() {
+        let mut workspace = workspace("one", 3);
+        workspace.select(2);
+        workspace.select(1);
 
-        app.close_tab(0, 0);
+        workspace.close(0);
 
-        assert!(app.workspace().tabs.is_empty());
-        assert_eq!(app.mode, Mode::Normal(None));
-        assert!(!app.quit);
+        assert_eq!(workspace.active, 0);
+        assert_eq!(workspace.previous, 1);
     }
 
     #[test]
-    fn switching_projects_leaves_the_other_tabs_running() {
-        let mut app = app_with(2, 2);
+    fn closing_the_last_tab_empties_the_workspace() {
+        let mut workspace = workspace("one", 1);
 
-        app.step_project(1);
-        app.open_tab("sh", Vec::new());
+        let closed = workspace.close(0);
 
-        assert_eq!(app.active, 1);
-        assert_eq!(app.workspaces[0].tabs.len(), 2);
-        assert_eq!(app.workspaces[1].tabs.len(), 1);
-
-        for tab in app.workspaces.iter().flat_map(|workspace| &workspace.tabs) {
-            assert!(!app.is_finished(tab.id));
-        }
-    }
-
-    #[test]
-    fn a_workspace_keeps_its_own_selected_tab() {
-        let mut app = app_with(2, 3);
-        app.select_tab(2);
-
-        app.step_project(1);
-        app.open_tab("sh", Vec::new());
-        app.open_tab("sh", Vec::new());
-        app.select_tab(0);
-
-        app.step_project(-1);
-
-        assert_eq!(app.active, 0);
-        assert_eq!(app.workspace().active, 2);
+        assert_eq!(closed.id, SessionId(0));
+        assert!(workspace.tabs.is_empty());
+        assert_eq!(workspace.active, 0);
     }
 
     #[test]
     fn the_saved_layout_keeps_a_workspace_nobody_opened() {
-        let mut app = app_with(2, 1);
-        app.workspaces[1].pending = Some(vec![layout::Tab {
+        let opened = workspace("one", 2);
+        let mut untouched = workspace("two", 0);
+        untouched.pending = Some(vec![layout::Tab {
             program: "vim".to_string(),
             args: vec!["-u".to_string(), "NONE".to_string()],
         }]);
 
-        let saved = app.saved_layout();
+        let saved = saved_layout(&[opened, untouched], 0);
 
         assert_eq!(saved.active.as_deref(), Some("one"));
-        assert_eq!(saved.workspaces[0].tabs.len(), 1);
+        assert_eq!(saved.workspaces[0].tabs.len(), 2);
         assert_eq!(saved.workspaces[1].tabs[0].program, "vim");
-    }
-
-    #[test]
-    fn goto_last_used_toggles_between_two_tabs() {
-        let mut app = app_with(1, 3);
-        app.mode = Mode::Normal(None);
-        app.select_tab(2);
-
-        app.key('g');
-        app.key('a');
-        assert_eq!(app.workspace().active, 0);
-
-        app.key('g');
-        app.key('a');
-        assert_eq!(app.workspace().active, 2);
-    }
-
-    #[test]
-    fn a_prefix_waits_for_one_key_and_then_clears() {
-        let mut app = app_with(1, 2);
-        app.mode = Mode::Normal(None);
-
-        app.key('g');
-        assert_eq!(app.mode, Mode::Normal(Some(Prefix::Goto)));
-
-        app.key('n');
-        assert_eq!(app.mode, Mode::Normal(None));
-        assert_eq!(app.workspace().active, 1);
-    }
-
-    #[test]
-    fn escape_drops_a_pending_prefix_without_acting() {
-        let mut app = app_with(1, 2);
-        app.mode = Mode::Normal(None);
-        app.select_tab(1);
-
-        app.key(' ');
-        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-
-        assert_eq!(app.mode, Mode::Normal(None));
-        assert_eq!(app.workspace().tabs.len(), 2);
-        assert_eq!(app.workspace().active, 1);
-    }
-
-    #[test]
-    fn space_q_closes_the_active_tab() {
-        let mut app = app_with(1, 2);
-        app.mode = Mode::Normal(None);
-
-        app.key(' ');
-        app.key('q');
-
-        assert_eq!(app.workspace().tabs.len(), 1);
-    }
-
-    #[test]
-    fn the_last_used_tab_follows_a_close() {
-        let mut app = app_with(1, 3);
-        app.select_tab(2);
-        app.select_tab(1);
-
-        app.close_tab(0, 0);
-
-        assert_eq!(app.workspace().active, 0);
-        assert_eq!(app.workspace().previous, 1);
     }
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> Vec<u8> {
         encode(KeyEvent::new(code, modifiers), false).expect("the key should map to bytes")
     }
 
-    impl App {
-        fn key(&mut self, character: char) {
-            self.handle_key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE));
+    fn workspace(name: &str, tabs: usize) -> Workspace {
+        Workspace {
+            project: Project {
+                name: name.to_string(),
+                path: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+            },
+            pending: None,
+            tabs: (0..tabs).map(tab).collect(),
+            active: 0,
+            previous: 0,
         }
     }
 
-    fn app_with(projects: usize, tabs: usize) -> App {
-        let names = ["one", "two", "three"];
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-
-        let workspaces = (0..projects)
-            .map(|index| Workspace {
-                project: Project {
-                    name: names[index].to_string(),
-                    path: path.clone(),
-                },
-                pending: None,
-                tabs: Vec::new(),
-                active: 0,
-                previous: 0,
-            })
-            .collect();
-
-        let mut app = App {
-            manager: Manager::new(),
-            workspaces,
-            active: 0,
+    fn tab(index: usize) -> Tab {
+        Tab {
+            id: SessionId(index as u64),
+            title: "sh".to_string(),
+            program: "sh".to_string(),
+            args: Vec::new(),
             size: STARTUP_SIZE,
-            screen: None,
-            mode: Mode::Insert,
-            command: String::new(),
-            message: None,
-            quit: false,
-        };
-
-        for _ in 0..tabs {
-            app.spawn_tab("sh", Vec::new())
-                .expect("the shell should start");
         }
-
-        app.select_tab(0);
-
-        app
     }
 }

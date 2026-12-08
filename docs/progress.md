@@ -7,28 +7,43 @@ Last updated: 2026-12-07
 M2 - Workspace TUI is done. `muxlo` now starts a real interface: a sidebar with the tab list, the active
 session's screen in the main pane, and a status line. Tabs open, switch, and close with the keyboard alone.
 
-M3 - Projects is done. Many projects live side by side in one interface, each with its own tabs and its own
-working directory, and both the project list and the tab layout survive a restart. M4 is next.
+M4 - Daemon and Persistence is done bar `muxlo session attach`. `muxlod` owns every pty now and the TUI is
+a client, so sessions outlive the interface and come back when it starts again. M5 is next.
 
 ## What is really in the repo
 
 ```text
-src/lib.rs               module declarations
-src/main.rs              calls cli::run
-src/cli.rs               clap commands and dispatch
-src/config.rs            read and write ~/.config/muxlo
-src/project.rs           Project, Registry - the project list
-src/app.rs               TUI state, input modes, key encoding, drawing
-src/app/layout.rs        the tab layout written to ~/.config/muxlo/layout.toml
-src/session.rs           Manager, Session, SessionConfig, TerminalSize, the reader thread
-src/session/screen.rs    Screen, Cell, Color, Style, Cursor - the snapshot `app` reads
-examples/screen_dump.rs  runs a real program and prints the screen it drew
-tests/session_cleanup.rs runs alone so the descriptor count is not disturbed
+crates/muxlo-protocol/      the wire: plain data, no terminal and no interface
+  src/screen.rs             Screen, Cell, Color, Style, Cursor, TerminalSize
+  src/message.rs            SessionId, Request, Response, Spawn, SessionInfo, Status
+  src/frame.rs              length-prefixed frames, the size limit, the version
+  src/socket.rs             where the socket lives and who may reach it
+
+crates/muxlod/              the daemon: the only thing that touches a pty
+  src/main.rs               calls server::serve
+  src/server.rs             listener, one thread per client, Manager behind a lock
+  src/session.rs            Manager, Session, SessionConfig, the reader thread
+  src/session/screen.rs     turns a parser grid into a protocol Screen
+  examples/screen_dump.rs   runs a real program and prints the screen it drew
+  tests/session_cleanup.rs  runs alone so the descriptor count is not disturbed
+
+crates/muxlo/               the client
+  src/main.rs               calls cli::run
+  src/cli.rs                clap commands and dispatch
+  src/client.rs             connects to the daemon, starts one when none answers
+  src/config.rs             read and write ~/.config/muxlo
+  src/project.rs            Project, Registry - the project list
+  src/app.rs                TUI state, input modes, key encoding, drawing
+  src/app/layout.rs         the tab layout written to ~/.config/muxlo/layout.toml
+
 .github/workflows/ci.yml
 ```
 
-Dependencies: `alacritty_terminal` 0.26.0, `portable-pty` 0.9.0, `ratatui` 0.30.2, `clap` 4 (derive),
-`toml` 1, `serde` 1, `anyhow`.
+`muxlo` does not depend on `muxlod`, so nothing in the client can reach a pty by accident. The protocol
+crate pulls in neither `alacritty_terminal` nor `ratatui`, so both sides share types without sharing weight.
+
+Dependencies: `alacritty_terminal` 0.26.0 and `portable-pty` 0.9.0 in the daemon, `ratatui` 0.30.2, `clap` 4
+(derive) and `toml` 1 in the client, `postcard` 1 and `serde` 1 in the protocol, `anyhow` everywhere.
 Crossterm comes in through `ratatui::crossterm`, so there is only one crossterm version to keep straight.
 
 ## Done
@@ -44,6 +59,7 @@ Crossterm comes in through `ratatui::crossterm`, so there is only one crossterm 
 - Built `app`: the Ratatui interface, three input modes, tabs, and key encoding
 - Built `config` and `project`: the project list on disk, plus `muxlo project add|list|remove`
 - Gave `app` one workspace per project, with a split sidebar, project switching, and a saved tab layout
+- Split the repo into three crates and moved pty ownership into `muxlod`, leaving the TUI a client
 
 ## How a session is put together
 
@@ -207,11 +223,52 @@ path = "/home/noobth/dev/muxlo"
 The tab layout is not in this file. It has its own `layout.toml`, so writing a layout on exit can never
 damage the list the user edits by hand.
 
+## The daemon
+
+The ownership rule paid off. `app` only ever saw `Screen` and a handful of command methods, so moving the
+pty into another process was a change of caller, not a rewrite. `Manager` and `Session` are untouched except
+for a label, a stored config and a revision counter.
+
+The socket lives at `$XDG_RUNTIME_DIR/muxlo/daemon.sock`. The directory is created `0700` and the socket set
+to `0600`; if the directory is already there we refuse to use it unless it is a real directory with nothing
+granted to group or other. There is no `/tmp` fallback: without `XDG_RUNTIME_DIR` there is nowhere private
+to put a socket, and guessing a path in a world-writable directory is how this goes wrong. macOS will need
+its own answer when someone can test it. A unix socket path cannot exceed 103 bytes, so we check that up
+front and say so rather than failing to bind much later with nothing on screen.
+
+Binding refuses to start when another daemon answers on the socket, and clears the file when nothing does.
+Each client gets a thread, and they share one `Mutex<Manager>`. There is no async runtime: a multiplexer has
+one interface and the odd command, not thousands of connections.
+
+Frames are a little-endian `u32` length and a `postcard` payload, capped at 8 MiB, with the limit checked
+before anything is allocated. The first message is a `Hello` carrying the protocol version, and a daemon
+that speaks a different one says so instead of misreading the next frame. `postcard` because the screen is
+the hot message: JSON would turn a grid into hundreds of kilobytes a frame.
+
+Polling is cheap because `Screen` carries a revision. The reader thread bumps it on every parser advance and
+every resize, the client asks for a screen `since` the revision it already has, and the daemon answers
+`Unchanged` when nothing moved. An idle session costs one small round trip a frame instead of a full grid.
+Revisions start at 1 so `since: 0` always gets a real screen, which is what a client does on a fresh tab.
+
+Reattach falls out of the labels. The client tags every session it spawns with its project name, and on
+start it groups what the daemon already holds by that label. A project with live sessions gets them back in
+id order, and only a project with none falls back to `layout.toml`. Without the tag, a second run would
+spawn a fresh set and quietly leak the old one.
+
+A tab closes with `Kill`, which drops the session from the registry rather than only signalling it. A
+signalled but kept session would come back as a tab on the next run.
+
+The client checks for exited sessions every 500 ms rather than every frame. A tab that closes half a second
+late is invisible, and the alternative is a round trip per frame for something that rarely changes.
+
+What is not done: `muxlod` is started with its own process group and its stdio on `/dev/null`, but it does
+not call `setsid`, so closing the terminal that first started it may still take it down. That needs a real
+test on a desktop, and it needs `libc`.
+
 ## Next
 
-M4 - Daemon and Persistence. Split out `muxlod`, put the socket under the runtime directory at `0600`, and
-move `session` ownership into it. The ownership rule has held so far: `app` only ever sees `Screen` and the
-command methods on `Manager`, and both are already plain serializable data.
+M5 - Agent Integration. Check how Claude Code hooks are configured and what they send, build the receiving
+side, and add the event message the protocol has been waiting for.
 
 ## Things to keep in mind
 
@@ -230,8 +287,12 @@ command methods on `Manager`, and both are already plain serializable data.
 ## Checks we ran
 
 `cargo +nightly fmt`, `cargo clippy -- -D warnings`, and `cargo test` all pass.
-Thirty-five tests: ten on `session`, fifteen on `app`, six on `project`, three on `app::layout`, plus the
-descriptor and child-process check that runs in its own process.
+Thirty-five tests: ten on `session`, ten on `app`, six on `project`, four on `frame`, three on
+`app::layout`, plus the descriptor and child-process check that runs in its own process.
+
+The `app` tests no longer spawn shells. Tab bookkeeping moved onto `Workspace`, so selecting, stepping and
+closing are tested against plain values with no daemon in the way. What they used to cover through real
+sessions is covered by hand below.
 
 By hand, through `examples/screen_dump.rs` driving the built `muxlo` binary inside a real pty:
 
@@ -248,6 +309,19 @@ Through a pty harness that reads the bytes muxlo writes:
 - colored and bold output reaches the outer terminal as `SGR` (`1`, `38;5;1`, `48;5;2`)
 - on `q` the alternate screen is left and `stty` reports `icanon echo` again
 - a build that panics right after `ratatui::try_init` also leaves the alternate screen and raw mode off
+
+Against the real binaries, with `XDG_RUNTIME_DIR` and `XDG_CONFIG_HOME` on short scratch paths:
+
+- `daemon status` says `not running`, `daemon start` starts one, and a second `start` reports its pid
+- the socket directory comes out `700` and the socket `600`
+- a shell that printed `SURVIVOR` was still in `session list` after the TUI quit with `:q`
+- the next run reattached to it, drew `SURVIVOR` from the daemon's own scrollback, and left one session
+  in the list rather than two
+- `SIGKILL` on the daemon under a running TUI dropped the TUI out with a non-zero exit, and `stty` reported
+  canonical mode with the alternate screen left
+- a second project spawned its own session on first visit, `session kill` dropped one, `daemon stop` ended
+  the rest, removed the socket, and left no orphan shells
+- a socket path over 103 bytes is reported as such instead of timing out with nothing on screen
 
 With three registered projects, driving the built binary inside a real pty:
 

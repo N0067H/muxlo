@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 
-use muxlo::session::{Session, SessionConfig, TerminalSize};
+use muxlo_protocol::screen::TerminalSize;
+use muxlod::session::{Session, SessionConfig};
 
 fn main() -> Result<()> {
     let options = Options::parse(env::args().skip(1))?;
@@ -12,7 +13,7 @@ fn main() -> Result<()> {
     let mut config = SessionConfig::new(&options.program, options.size);
     config.args = options.args.clone();
 
-    let session = Session::spawn(config)?;
+    let session = Session::spawn("dump".to_string(), config)?;
 
     thread::sleep(Duration::from_millis(options.wait));
 
@@ -112,7 +113,9 @@ fn unescape(text: &str) -> String {
 }
 
 fn print_screen(session: &Session) -> Result<()> {
-    let screen = session.screen()?;
+    let screen = session
+        .screen(0)?
+        .unwrap_or_else(|| unreachable!("revision 0 is never current"));
     println!("--- screen {}x{} ---", screen.size.rows, screen.size.cols);
 
     for row in 0..screen.size.rows {

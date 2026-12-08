@@ -1,0 +1,11 @@
+[package]
+name = "muxlod"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+muxlo-protocol.workspace = true
+
+alacritty_terminal.workspace = true
+anyhow.workspace = true
+portable-pty.workspace = true

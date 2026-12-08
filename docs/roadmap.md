@@ -109,20 +109,32 @@ A project dropped with `project remove` disappears from `layout.toml` on the nex
 
 Move the `session` module into the `muxlod` process. If we kept the ownership rule in `AGENTS.md`, this is a move, not a rewrite.
 
-- [ ] Split out the `muxlod` binary
-- [ ] Unix domain socket with `0600` permissions
-- [ ] Length-prefixed framing, a max message size, a protocol version
-- [ ] Request, response, and event messages built from the command and event types we already have
-- [ ] Hand `session` ownership to the daemon; the TUI becomes a client
-- [ ] Reattach to a session and replay its screen state
-- [ ] Daemon autostart, `muxlo daemon start|stop|status`
-- [ ] `muxlo session list|attach|kill`
+- [x] Split out the `muxlod` binary
+- [x] Unix domain socket with `0600` permissions
+- [x] Length-prefixed framing, a max message size, a protocol version
+- [x] Request and response messages built from the command types we already have
+- [x] Hand `session` ownership to the daemon; the TUI becomes a client
+- [x] Reattach to a session and replay its screen state
+- [x] Daemon autostart, `muxlo daemon start|stop|status`
+- [x] `muxlo session list|kill`
+- [ ] `muxlo session attach`
+
+Event messages are not in yet. Nothing pushes: the client asks for a screen and the daemon answers, so a
+request and a response cover everything M4 needs. Events arrive at M5, when agent state gives them a
+producer. `session attach` waits for the same reason, since the TUI already reattaches on its own.
 
 Done when:
-- [ ] Child processes keep running after the TUI exits
-- [ ] Reattaching brings back the screen and the scrollback
-- [ ] A daemon that dies never leaves the outer terminal stuck in raw mode
-- [ ] The socket is owner-only
+- [x] Child processes keep running after the TUI exits
+- [x] Reattaching brings back the screen and the scrollback
+- [x] A daemon that dies never leaves the outer terminal stuck in raw mode
+- [x] The socket is owner-only
+
+Checked by hand against the real binaries. `muxlo daemon start` left the directory at `700` and the socket
+at `600`, and a second start reported the running pid instead of fighting over the socket. A shell that ran
+`echo SURVIVOR` was still there after `:q`, and the next run came back to the same session with that output
+still on screen and one session in the list, not two. Killing the daemon with `SIGKILL` under a running TUI
+dropped it out with a non-zero exit and left the terminal in canonical mode with the alternate screen gone.
+`daemon stop` ended every session and left no orphan shells behind.
 
 ---
 
