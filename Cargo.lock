@@ -933,9 +933,11 @@ dependencies = [
 name = "muxlo"
 version = "0.1.0"
 dependencies = [
+ "alacritty_terminal",
  "anyhow",
  "clap",
  "muxlo-protocol",
+ "portable-pty",
  "ratatui",
  "serde",
  "serde_json",

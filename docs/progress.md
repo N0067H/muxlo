@@ -588,6 +588,21 @@ Through the real binary with `XDG_CONFIG_HOME` pointed at a scratch directory:
 - no `.pending` file is left behind
 - `muxlo` with no command still opens the workspace
 
+`tests/workspace.rs` turns the pty driving that every milestone was checked by hand into seven tests.
+Each one opens a throwaway `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, runs the real `muxlo` binary on a real
+pty, and feeds the output through the same `alacritty_terminal` parser the daemon uses, so assertions are
+written against the characters on screen rather than the escape sequences. A `Yard` guard stops the daemon
+and removes the directory even when a test fails, and `wait_for` pumps the pty until the text shows up
+instead of sleeping for a fixed time.
+
+They cover: the working directory opening unregistered, a registered project sitting beside it, a
+shortened command completing its argument, the arrows recalling a command, a word that is not a command
+being reported, an agent report marking its tab, and a session outliving the interface that started it.
+
+Two of them were checked by planting the bug they exist to catch. Making `:open` complete nothing left the
+line at `:o /tmp/.../note` and the test failed with the screen attached. Making Codex's turn completion
+report nothing left the tab unmarked and the test said so. Both passed again once reverted.
+
 Real agents, run inside a muxlo tab against a throwaway project. The hooks went into that project's own
 `.claude/settings.json`, never the user's `~/.claude/settings.json`, and Codex took its `notify` from a
 `-c` override rather than `~/.codex/config.toml`:

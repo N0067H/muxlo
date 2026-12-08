@@ -1,0 +1,368 @@
+use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use alacritty_terminal::event::VoidListener;
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::Point;
+use alacritty_terminal::term::{Config, Term};
+use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+use portable_pty::{Child, CommandBuilder, PtySize, native_pty_system};
+
+const ROWS: u16 = 24;
+const COLS: u16 = 100;
+const SIDEBAR: usize = 19;
+const PATIENCE: Duration = Duration::from_secs(20);
+
+const CTRL_G: &str = "\u{7}";
+
+#[test]
+fn the_directory_we_start_in_opens_without_being_registered() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+
+    let mut muxlo = yard.open(&notes);
+
+    muxlo.wait_for("notes");
+    muxlo.wait_for("TABS");
+
+    assert!(muxlo.screen().contains("> notes"));
+    assert!(!yard.projects().contains("notes"));
+}
+
+#[test]
+fn a_registered_project_sits_beside_the_one_we_opened() {
+    let yard = Yard::new();
+    let web = yard.directory("web");
+    let notes = yard.directory("notes");
+    yard.register(&web);
+
+    let mut muxlo = yard.open(&notes);
+
+    muxlo.wait_for("> notes");
+
+    let screen = muxlo.screen();
+
+    assert!(screen.contains("web"), "{screen}");
+    assert!(screen.contains("> notes"), "{screen}");
+}
+
+#[test]
+fn a_shortened_command_completes_its_argument() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+    yard.directory("notebook");
+
+    let mut muxlo = yard.open(&notes);
+    muxlo.wait_for("> notes");
+
+    muxlo.send(CTRL_G);
+    muxlo.send(&format!(":o {}/note", yard.root.display()));
+    muxlo.send("\t");
+
+    muxlo.wait_for("notebook/");
+}
+
+#[test]
+fn the_arrows_bring_back_a_command_we_ran() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+
+    let mut muxlo = yard.open(&notes);
+    muxlo.wait_for("> notes");
+
+    muxlo.send(CTRL_G);
+    muxlo.send(":project notes\r");
+    muxlo.send(":");
+    muxlo.send("\u{1b}[A");
+
+    muxlo.wait_for(":project notes");
+}
+
+#[test]
+fn a_word_that_is_not_a_command_is_reported_and_nothing_happens() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+
+    let mut muxlo = yard.open(&notes);
+    muxlo.wait_for("> notes");
+
+    muxlo.send(CTRL_G);
+    muxlo.send(":teleport\r");
+
+    muxlo.wait_for("teleport is not a command");
+
+    assert!(muxlo.screen().contains("> notes"));
+}
+
+#[test]
+fn an_agent_that_reports_in_marks_its_tab() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+
+    let mut muxlo = yard.open(&notes);
+    muxlo.wait_for("> notes");
+
+    muxlo.send(&format!(
+        "{} agent codex '{{\"type\":\"agent-turn-complete\"}}'\r",
+        muxlo_binary().display()
+    ));
+
+    muxlo.wait_for_tab('+');
+}
+
+#[test]
+fn a_session_outlives_the_interface_that_started_it() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+
+    let mut muxlo = yard.open(&notes);
+    muxlo.wait_for("> notes");
+    muxlo.send(CTRL_G);
+    muxlo.send(":new sh\r");
+    muxlo.wait_for("2 sh");
+    drop(muxlo);
+
+    let listed = yard.muxlo(&["session", "list"]);
+
+    assert!(listed.contains("notes"), "{listed}");
+
+    let mut again = yard.open(&notes);
+
+    again.wait_for("2 sh");
+}
+
+struct Yard {
+    root: PathBuf,
+}
+
+struct Muxlo {
+    keys: Box<dyn Write + Send>,
+    child: Box<dyn Child + Send + Sync>,
+    output: Receiver<Vec<u8>>,
+    parser: Processor<StdSyncHandler>,
+    term: Term<VoidListener>,
+}
+
+impl Yard {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+        let root = std::env::temp_dir().join(format!(
+            "muxlo-it-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+
+        fs::create_dir_all(root.join("run")).expect("the yard should be ours to make");
+        fs::set_permissions(root.join("run"), fs::Permissions::from_mode(0o700))
+            .expect("the runtime directory should be ours alone");
+
+        Self { root }
+    }
+
+    fn directory(&self, name: &str) -> PathBuf {
+        let path = self.root.join(name);
+
+        fs::create_dir_all(&path).expect("the project directory should be ours to make");
+
+        path
+    }
+
+    fn register(&self, path: &Path) {
+        self.muxlo(&["project", "add", &path.to_string_lossy()]);
+    }
+
+    fn projects(&self) -> String {
+        fs::read_to_string(self.root.join("config/muxlo/projects.toml")).unwrap_or_default()
+    }
+
+    fn muxlo(&self, arguments: &[&str]) -> String {
+        let output = Command::new(muxlo_binary())
+            .args(arguments)
+            .env("XDG_CONFIG_HOME", self.root.join("config"))
+            .env("XDG_RUNTIME_DIR", self.root.join("run"))
+            .output()
+            .expect("muxlo should run");
+
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+
+    fn open(&self, project: &Path) -> Muxlo {
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: ROWS,
+                cols: COLS,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("a pty should open");
+
+        let mut command = CommandBuilder::new(muxlo_binary());
+        command.cwd(project);
+        command.env("TERM", "xterm-256color");
+        command.env("XDG_CONFIG_HOME", self.root.join("config"));
+        command.env("XDG_RUNTIME_DIR", self.root.join("run"));
+
+        let child = pair
+            .slave
+            .spawn_command(command)
+            .expect("muxlo should start");
+        drop(pair.slave);
+
+        let mut reader = pair.master.try_clone_reader().expect("the pty should read");
+        let keys = pair.master.take_writer().expect("the pty should write");
+        let (sender, output) = mpsc::channel();
+
+        thread::spawn(move || {
+            let mut buffer = [0u8; 8192];
+
+            while let Ok(read) = reader.read(&mut buffer) {
+                if read == 0 || sender.send(buffer[..read].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+
+        Muxlo {
+            keys,
+            child,
+            output,
+            parser: Processor::new(),
+            term: Term::new(Config::default(), &Size, VoidListener),
+        }
+    }
+}
+
+impl Drop for Yard {
+    fn drop(&mut self) {
+        self.muxlo(&["daemon", "stop"]);
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+impl Muxlo {
+    fn send(&mut self, keys: &str) {
+        self.keys
+            .write_all(keys.as_bytes())
+            .expect("the keys should reach muxlo");
+        self.keys.flush().expect("the keys should reach muxlo");
+    }
+
+    fn sidebar(&self) -> String {
+        self.screen()
+            .lines()
+            .map(|line| line.chars().take(SIDEBAR).collect::<String>())
+            .map(|line| line.trim_end().to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn wait_for(&mut self, needle: &str) {
+        let owned = needle.to_string();
+
+        self.wait_until(
+            |line| line.contains(&owned),
+            &format!("{needle:?} never showed up"),
+        );
+    }
+
+    fn wait_for_tab(&mut self, mark: char) {
+        let deadline = Instant::now() + PATIENCE;
+
+        loop {
+            let marked = self
+                .sidebar()
+                .lines()
+                .any(|line| line.starts_with("> 1 ") && line.ends_with(mark));
+
+            if marked {
+                return;
+            }
+
+            self.pump(deadline, &format!("no tab was ever marked {mark:?}"));
+        }
+    }
+
+    fn wait_until(&mut self, matches: impl Fn(&str) -> bool, complaint: &str) {
+        let deadline = Instant::now() + PATIENCE;
+
+        loop {
+            if self.screen().lines().any(&matches) {
+                return;
+            }
+
+            self.pump(deadline, complaint);
+        }
+    }
+
+    fn pump(&mut self, deadline: Instant, complaint: &str) {
+        let left = deadline.saturating_duration_since(Instant::now());
+
+        if left.is_zero() {
+            panic!("{complaint}\n---- screen ----\n{}", self.screen());
+        }
+
+        match self
+            .output
+            .recv_timeout(left.min(Duration::from_millis(250)))
+        {
+            Ok(bytes) => self.parser.advance(&mut self.term, &bytes),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                panic!(
+                    "{complaint}, and muxlo closed the terminal\n{}",
+                    self.screen()
+                )
+            }
+        }
+    }
+
+    fn screen(&self) -> String {
+        let grid = self.term.grid();
+
+        (0..grid.screen_lines())
+            .map(|row| {
+                let line: String = (0..grid.columns())
+                    .map(|column| grid[Point::new(row.into(), column.into())].c)
+                    .collect();
+
+                line.trim_end().to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+impl Drop for Muxlo {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+struct Size;
+
+impl Dimensions for Size {
+    fn total_lines(&self) -> usize {
+        ROWS as usize
+    }
+
+    fn screen_lines(&self) -> usize {
+        ROWS as usize
+    }
+
+    fn columns(&self) -> usize {
+        COLS as usize
+    }
+}
+
+fn muxlo_binary() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_muxlo"))
+}

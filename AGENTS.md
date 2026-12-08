@@ -144,6 +144,7 @@ crates/muxlo/            the client
   app.rs                 TUI state, input modes, drawing
   app/keymap.rs          keys to named actions, and the user's overrides
   app/prompt.rs          the command line, its history and its completions
+  tests/workspace.rs     drives the real binary in a pty and reads the screen back
   app/layout.rs          the tab we were on in each project
 ```
 

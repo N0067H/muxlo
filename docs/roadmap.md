@@ -224,7 +224,7 @@ costs an error line rather than a mangled screen.
 
 ## M7 - Release
 
-- [ ] Integration tests
+- [x] Integration tests
 - [ ] Check it works in real terminal emulators
 - [ ] Measure performance (output throughput, memory, idle CPU)
 - [x] README
