@@ -226,7 +226,8 @@ costs an error line rather than a mangled screen.
 - [ ] Integration tests
 - [ ] Check it works in real terminal emulators
 - [ ] Measure performance (output throughput, memory, idle CPU)
-- [ ] User docs and README
+- [x] README
+- [ ] User docs
 - [ ] GitHub Actions release pipeline
 - [ ] Test on macOS (once we have a machine)
 - [ ] Pick a license (needs user approval)
