@@ -598,6 +598,8 @@ The command line, driven through a real pty at 100x24:
 - `:open ~/dev/mu` + tab became `~/dev/muxlo/`, tilde kept as typed, and a second tab went on to
   complete inside it
 - `:new cla` + tab offered the `clang*` programs on PATH
+- the shortened forms complete the same way: `:o <path>` + tab, `:p ` + tab and `:n cla` + tab matched
+  what `:open`, `:project` and `:new` gave
 - after running two commands, up walked back through both and stopped at the oldest
 - a recalled line ran on enter
 - up then down gave back the half-typed line that was there before

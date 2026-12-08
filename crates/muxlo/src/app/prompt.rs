@@ -185,13 +185,13 @@ fn candidates(text: &str, projects: &[String]) -> (usize, Vec<String>) {
         .rfind(char::is_whitespace)
         .map_or(0, |index| index + character_width(text, index));
     let word = &text[start..];
-    let command = text[..start].split_whitespace().next();
+    let command = text[..start].split_whitespace().next().map(resolve);
 
     let found = match command {
         None => matching(COMMANDS.iter().map(|command| command.to_string()), word),
-        Some("open") => directories(word),
-        Some("project") => matching(projects.iter().cloned(), word),
-        Some("new") => matching(programs(), word),
+        Some(Ok("open")) => directories(word),
+        Some(Ok("project")) => matching(projects.iter().cloned(), word),
+        Some(Ok("new")) => matching(programs(), word),
         Some(_) => Vec::new(),
     };
 
@@ -343,6 +343,17 @@ mod tests {
 
         assert_eq!(prompt.text(), "project zz");
         assert!(prompt.candidates().is_empty());
+    }
+
+    #[test]
+    fn a_shortened_command_completes_its_argument_like_the_long_one() {
+        let projects = ["web".to_string(), "api".to_string()];
+
+        let (_, long) = candidates("project ", &projects);
+        let (_, short) = candidates("p ", &projects);
+
+        assert_eq!(short, long);
+        assert_eq!(short, projects);
     }
 
     #[test]
