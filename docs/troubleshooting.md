@@ -100,6 +100,15 @@ with the keys that actually reach it - if your key is not there, check which sec
 Project names are unique, and so are paths: one directory cannot be two projects, because the daemon
 files sessions under the project name and two projects sharing a path would fight over them.
 
+## Selecting text also grabs the sidebar
+
+Your terminal sees one grid of characters. muxlo draws the sidebar and the pane into that same grid, so a
+selection dragged across lines takes the sidebar and the `|` with it. Every multiplexer that draws its own
+chrome has this.
+
+Use your terminal's rectangular selection to take the pane columns only. In kitty that is `ctrl+alt` and
+drag; most others have an equivalent, often on `alt`.
+
 ## Something looks wrong on screen
 
 muxlo parses terminal output itself rather than handing it to another multiplexer, so a drawing bug is

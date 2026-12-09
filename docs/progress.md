@@ -588,6 +588,18 @@ Through the real binary with `XDG_CONFIG_HOME` pointed at a scratch directory:
 - no `.pending` file is left behind
 - `muxlo` with no command still opens the workspace
 
+## Terminal emulators
+
+kitty 0.48.2 renders it correctly, confirmed by the user rather than by us: the pane, the sidebar, the
+status line and the colours all came out right.
+
+One thing came out of that, and it is not a bug we can fix from here. Selecting text with the mouse takes
+the sidebar and the separator along with it, because the terminal sees one grid of characters and has no
+idea muxlo drew two regions into it. Rectangular selection is the way out today - `ctrl+alt` and drag in
+kitty, per its own documentation. The real answer is a view with the chrome hidden, which is the same
+thing `muxlo session attach` was reaching for and the reason that note says it belongs inside the
+interface rather than as a second program.
+
 ## Protocol versions
 
 Adding `offset` to `Screen` and `Scroll` to `Request` changed the wire format without `frame::VERSION`
