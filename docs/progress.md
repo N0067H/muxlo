@@ -607,9 +607,16 @@ the status read -11, -22, -33, -44 with the visible line numbers matching every 
 
 That check also caught the harness lying. `cargo test -p muxlo` does not rebuild `muxlod`, because `muxlo`
 must not depend on it, so the integration tests were driving whatever daemon happened to be sitting in
-`target/debug`. A planted bug passed. The harness now compares the two binaries' timestamps and refuses to
-run against a daemon older than the client beside it, naming `cargo test --workspace` as the fix. With the
-workspace actually rebuilt, the same planted bug fails the test the way it should.
+`target/debug`. A planted bug passed. With the workspace actually rebuilt, the same planted bug fails the
+test the way it should.
+
+The first attempt to guard against that was wrong twice over, and is worth writing down. It compared the
+two binaries' timestamps and refused to run against a daemon older than the client. But a daemon that did
+not need rebuilding is not stale, so editing `cli.rs` alone made every test refuse to run. Worse, the
+check sat in `muxlo_binary()`, which `Yard::drop` calls during teardown, so the refusal panicked while
+unwinding and aborted the whole test binary with a core dump. The harness now only asserts the daemon
+exists, and teardown does not go anywhere that can panic. Running the workspace rather than one package
+is a rule for the person at the keyboard, which is what `AGENTS.md` and CI already say.
 
 ## Performance
 
