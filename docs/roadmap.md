@@ -230,7 +230,7 @@ costs an error line rather than a mangled screen.
 - [x] README
 - [ ] User docs
 - [x] GitHub Actions release pipeline
-- [ ] Test on macOS (the CI runner is the machine; unverified until the first push)
+- [x] Test on macOS (the CI runner is the machine)
 - [ ] Pick a license (needs user approval)
 - [ ] Publish and register packages (needs user approval)
 

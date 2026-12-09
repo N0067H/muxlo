@@ -606,9 +606,12 @@ both ways on Linux: with the gate as written the test runs and passes, and with 
 `macos` the crate still lints clean under `--all-targets` and the test binary reports zero tests, which is
 what the macOS runner sees.
 
-What is not verified: anything else that only happens on GitHub. No workflow has run there yet, so the macOS
-leg of the matrix and the release job's `gh release create` are both unproven until the first push and the
-first tag.
+CI then went green on both legs. macOS ran 89 tests to Linux's 90, the one difference being the `/proc`
+test it is meant to skip, and the seven pty integration tests passed there in 1.46s. The socket path length
+we were unsure about was fine: macOS puts its temporary directories under `/var/folders/...`, which stays
+inside the 103 byte limit `socket::path()` enforces.
+
+Still unproven: the release job. `gh release create` has never run, because no `v*` tag has been pushed.
 
 `tests/workspace.rs` turns the pty driving that every milestone was checked by hand into seven tests.
 Each one opens a throwaway `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, runs the real `muxlo` binary on a real
