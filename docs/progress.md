@@ -598,7 +598,15 @@ release packing step produced `muxlo-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` hol
 the README, with a `shasum -a 256` beside it. The integration tests were also run under `env -i` with no
 `SHELL` and no `XDG_RUNTIME_DIR`, which is what a runner looks like, and all seven passed.
 
-What is not verified: anything that only happens on GitHub. No workflow has run there yet, so the macOS
+The first push proved the point of widening the lint. `crates/muxlod/tests/session_cleanup.rs` reads
+`/proc`, so its test was already `#[cfg(target_os = "linux")]` - but its import, its `SIZE` constant and
+its `start` helper were not, which made all three dead code on macOS and failed the build there. The file
+is one `#![cfg(target_os = "linux")]` at the top now, and the three inner attributes are gone. Checked
+both ways on Linux: with the gate as written the test runs and passes, and with the gate flipped to
+`macos` the crate still lints clean under `--all-targets` and the test binary reports zero tests, which is
+what the macOS runner sees.
+
+What is not verified: anything else that only happens on GitHub. No workflow has run there yet, so the macOS
 leg of the matrix and the release job's `gh release create` are both unproven until the first push and the
 first tag.
 

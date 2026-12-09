@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use std::fs;
 
 use muxlo_protocol::screen::TerminalSize;
@@ -5,7 +7,6 @@ use muxlod::session::{Session, SessionConfig};
 
 const SIZE: TerminalSize = TerminalSize { rows: 6, cols: 20 };
 
-#[cfg(target_os = "linux")]
 #[test]
 fn many_sessions_leave_no_descriptors_or_children_behind() {
     let session = start("printf warmup");
@@ -34,14 +35,12 @@ fn start(script: &str) -> Session {
     Session::spawn("test".to_string(), config).expect("the shell should start")
 }
 
-#[cfg(target_os = "linux")]
 fn open_descriptors() -> usize {
     fs::read_dir("/proc/self/fd")
         .expect("proc should be mounted")
         .count()
 }
 
-#[cfg(target_os = "linux")]
 fn child_processes() -> usize {
     let tasks = fs::read_dir("/proc/self/task").expect("proc should be mounted");
 
