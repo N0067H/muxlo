@@ -95,6 +95,28 @@ If you are in Normal mode and the view still will not move, there is nothing abo
 no-op means the file parsed and the binding simply is not where you think. `space ?` lists every action
 with the keys that actually reach it - if your key is not there, check which section you put it in.
 
+## Normal mode ignores my keys with a Korean or Japanese input method
+
+The terminal hands muxlo characters, not keys. With an input method switched on, `j` arrives as `ㅓ`
+and matches no binding, so Normal mode looks dead while `ctrl+g` and the arrows keep working - those
+never go through the input method.
+
+muxlo cannot reach the input method, but your input method has a command that can. Put it in
+`hooks.toml` and the mode switch carries the keyboard with it:
+
+```toml
+[normal]
+program = "fcitx5-remote"
+args = ["-c"]
+
+[insert]
+program = "fcitx5-remote"
+args = ["-o"]
+```
+
+Configuration has the details. Over ssh this does nothing, because the composing happens on your machine
+and muxlo is on the other one; there, switch to English yourself before `ctrl+g`.
+
 ## `a project named X is already registered` / `X is already registered as Y`
 
 Project names are unique, and so are paths: one directory cannot be two projects, because the daemon

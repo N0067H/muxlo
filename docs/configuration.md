@@ -1,12 +1,13 @@
 # Configuration
 
 Everything muxlo saves lives in `~/.config/muxlo/`, or under `$XDG_CONFIG_HOME/muxlo/` when that is set.
-Three files, each answering one question.
+Four files, each answering one question.
 
 | File | Answers | Who writes it |
 |---|---|---|
 | `projects.toml` | what a project is, and what it opens with | you, or `muxlo project add` and `:add` |
 | `keys.toml` | which key does what | you only; muxlo never writes it |
+| `hooks.toml` | what runs when you leave or enter Insert mode | you only; muxlo never writes it |
 | `layout.toml` | which tab you were on in each project | muxlo, on exit |
 
 A file that will not parse is reported with the problem named, and muxlo stops before touching the
@@ -111,6 +112,31 @@ a key you rebound, and an action you unbind disappears from both.
 A name muxlo does not know stops it with the offending word quoted: `teleport is not an action`,
 `zz is not a key`, `mystery is not a key section`.
 
+## hooks.toml
+
+```toml
+[normal]
+program = "fcitx5-remote"
+args = ["-c"]
+
+[insert]
+program = "fcitx5-remote"
+args = ["-o"]
+```
+
+muxlo runs the matching command every time the mode changes, and waits for it to finish. Both tables are
+optional, and the shape is the one `projects.toml` uses for tabs: a `program`, run directly, and optional
+`args`. A command that cannot be run, or that ends badly, is reported on the status line.
+
+The reason this exists is the input method. Normal mode reads the letters your keyboard sends, so with a
+Korean, Japanese or Chinese input method switched on, `j` arrives as a syllable and no binding matches.
+muxlo cannot reach the input method itself - the terminal hands it characters, not keys - but the input
+method usually has a command that can. The pair above turns fcitx5 off for Normal mode and back on for
+Insert. `ibus engine xkb:us::eng`, `im-select` on macOS and the like go in the same place.
+
+It is the command on your machine, so it only reaches an input method running there. Over ssh, the one
+doing the composing is on the other end, where muxlo is not.
+
 ## layout.toml
 
 Written on exit, holding which tab was active in each project. There is nothing in it you would want to
@@ -121,7 +147,7 @@ in.
 
 | Variable | Used for |
 |---|---|
-| `XDG_CONFIG_HOME` | where the three files live. Defaults to `~/.config` |
+| `XDG_CONFIG_HOME` | where the four files live. Defaults to `~/.config` |
 | `XDG_RUNTIME_DIR` | where the daemon socket goes. **Required** - muxlo will not fall back to `/tmp`, because that is shared |
 | `SHELL` | the program a tab opens when nothing says otherwise. Falls back to `/bin/sh` |
 | `MUXLO_SESSION` | set by muxlo on every session it starts. Agent hooks read it to know which tab they are reporting about. Not for you to set |

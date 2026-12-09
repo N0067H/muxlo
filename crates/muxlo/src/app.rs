@@ -16,12 +16,14 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
 use crate::agent;
+use crate::app::hook::Hooks;
 use crate::app::keymap::{Action, Choice, Keymap, Section};
 use crate::app::prompt::Prompt;
 use crate::client::Client;
 use crate::git::Watcher;
 use crate::project::{self, Project, Registry};
 
+pub mod hook;
 pub mod keymap;
 pub mod layout;
 pub mod prompt;
@@ -49,6 +51,7 @@ pub fn run(open: Option<PathBuf>) -> Result<()> {
 struct App {
     client: Client,
     keymap: Keymap,
+    hooks: Hooks,
     git: Watcher,
     workspaces: Vec<Workspace>,
     active: usize,
@@ -81,7 +84,7 @@ struct Tab {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mode {
+pub enum Mode {
     Normal(Option<Prefix>),
     Insert,
     Command,
@@ -108,6 +111,7 @@ impl App {
         let mut saved = layout::Layout::load()?;
 
         let keymap = Keymap::load()?;
+        let hooks = Hooks::load()?;
         let mut client = Client::connect_or_start()?;
         let live = client.sessions()?;
 
@@ -137,6 +141,7 @@ impl App {
         let mut app = Self {
             client,
             keymap,
+            hooks,
             git,
             workspaces,
             active: 0,
@@ -528,6 +533,10 @@ impl App {
 
         if mode == Mode::Insert {
             self.scroll(Scroll::Bottom);
+        }
+
+        if let Err(error) = self.hooks.run(mode) {
+            self.message = Some(format_error(error));
         }
     }
 

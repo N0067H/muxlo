@@ -607,6 +607,21 @@ the sidebar and `COLUMNS=90` without, so the resize reaches the child rather tha
 palette still renders over the top, which is what gets you back if you forget the key. Making the toggle
 a no-op fails `hiding_the_sidebar_leaves_only_the_session`.
 
+The same boundary showed up again from the other side. With a Korean input method on, Normal mode reads
+nothing: the terminal hands us the composed syllable, so `j` arrives as a jamo and matches no binding,
+while `ctrl+g` and the arrows keep working because they never reach the input method. Mapping jamo back
+to the key positions they came from was the obvious fix and the wrong one - a jamo is only committed
+once the next key is pressed, so every action would land a keystroke late. The Kitty protocol does carry
+the base layout key, but crossterm 0.29 parses it and keeps only the shifted codepoint, and an input
+method swallows the key before the terminal sees it anyway.
+
+So `hooks.toml` runs a command of your choosing when the mode changes - `fcitx5-remote -c` leaving
+Insert, `-o` returning - and muxlo waits for it, since the point is that the keyboard has switched before
+the next key arrives. Same `program` and `args` shape as a tab preset, no shell. It only reaches an input
+method on the machine muxlo runs on, which rules out ssh.
+`leaving_insert_mode_runs_the_hook_we_configured` drives the real binary with a `hooks.toml` and looks
+for what the command left behind.
+
 ## Protocol versions
 
 Adding `offset` to `Screen` and `Scroll` to `Request` changed the wire format without `frame::VERSION`

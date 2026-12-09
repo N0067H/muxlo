@@ -189,6 +189,22 @@ fn a_session_outlives_the_interface_that_started_it() {
     again.wait_for("2 sh");
 }
 
+#[test]
+fn leaving_insert_mode_runs_the_hook_we_configured() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+    let marker = yard.root.join("switched");
+    yard.hook("normal", "touch", &marker.to_string_lossy());
+
+    let mut muxlo = yard.open(&notes);
+    muxlo.wait_for("> notes");
+
+    muxlo.send(CTRL_G);
+    muxlo.wait_for_screen(|screen| screen.contains("NOR"), "normal mode never arrived");
+
+    assert!(marker.exists(), "the hook never ran");
+}
+
 struct Yard {
     root: PathBuf,
 }
@@ -224,6 +240,17 @@ impl Yard {
         fs::create_dir_all(&path).expect("the project directory should be ours to make");
 
         path
+    }
+
+    fn hook(&self, mode: &str, program: &str, argument: &str) {
+        let directory = self.root.join("config/muxlo");
+
+        fs::create_dir_all(&directory).expect("the config directory should be ours to make");
+        fs::write(
+            directory.join("hooks.toml"),
+            format!("[{mode}]\nprogram = \"{program}\"\nargs = [\"{argument}\"]\n"),
+        )
+        .expect("the hooks should be ours to write");
     }
 
     fn register(&self, path: &Path) {
