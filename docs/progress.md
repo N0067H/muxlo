@@ -606,6 +606,14 @@ the current client at it. It now stops with `this daemon speaks protocol 1 and t
 the client adds `run muxlo daemon stop to end the one that is running, then start again`, which is the
 part the daemon cannot know to say.
 
+That advice then turned out not to work. `daemon stop` greeted like everything else, so the handshake it
+was supposed to rescue you from blocked it too, and the only way out was finding the process and killing
+it. It now connects and sends `Shutdown` without greeting. The daemon never required a greeting first, and
+`Shutdown` and `Done` sit at wire positions nothing has moved, so this reaches a daemon of any version -
+checked against the same pre-change build, which stopped cleanly. Those two are pinned in the wire format
+test now, with the reason written into the assertion, because a reordering that moved them would take the
+only escape hatch with it.
+
 ## Documentation
 
 `docs/configuration.md` and `docs/troubleshooting.md` exist because the README cannot hold them: the full

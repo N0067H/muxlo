@@ -73,6 +73,8 @@ mod tests {
         let pinned: Vec<(&str, Vec<u8>)> = vec![
             ("hello", encode(&Request::Hello { version: VERSION })),
             ("status", encode(&Request::Status)),
+            ("shutdown", encode(&Request::Shutdown)),
+            ("done", encode(&Response::Done)),
             (
                 "screen request",
                 encode(&Request::Screen {
@@ -108,6 +110,8 @@ mod tests {
             vec![
                 ("hello", 6, 0),
                 ("status", 5, 1),
+                ("shutdown", 5, 2),
+                ("done", 5, 0),
                 ("screen request", 7, 7),
                 ("scroll request", 8, 8),
                 ("agent request", 8, 10),
@@ -116,7 +120,9 @@ mod tests {
             ],
             "the wire format changed, so bump VERSION in this file: without that the handshake \
              lets a daemon still speaking the old format through, and the first reply it sends \
-             fails to decode"
+             fails to decode. Shutdown and Done must keep their bytes whatever else moves, \
+             because muxlo daemon stop sends Shutdown without greeting first, which is the only \
+             way it can end a daemon it cannot otherwise talk to"
         );
     }
 

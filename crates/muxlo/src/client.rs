@@ -26,11 +26,15 @@ pub struct Client {
 
 impl Client {
     pub fn connect() -> Result<Self> {
-        let path = socket::path()?;
-        let stream = UnixStream::connect(&path)
-            .with_context(|| format!("no daemon is listening on {}", path.display()))?;
+        let mut client = Self::open(reach()?)?;
 
-        Self::greet(stream)
+        client
+            .ask(&Request::Hello {
+                version: frame::VERSION,
+            })
+            .context("run muxlo daemon stop to end the one that is running, then start again")?;
+
+        Ok(client)
     }
 
     pub fn connect_or_start() -> Result<Self> {
@@ -108,25 +112,17 @@ impl Client {
         Ok(())
     }
 
-    fn greet(stream: UnixStream) -> Result<Self> {
+    fn open(stream: UnixStream) -> Result<Self> {
         let writer = BufWriter::new(
             stream
                 .try_clone()
                 .context("could not split the daemon connection")?,
         );
 
-        let mut client = Self {
+        Ok(Self {
             reader: BufReader::new(stream),
             writer,
-        };
-
-        client
-            .ask(&Request::Hello {
-                version: frame::VERSION,
-            })
-            .context("run muxlo daemon stop to end the one that is running, then start again")?;
-
-        Ok(client)
+        })
     }
 
     fn ask(&mut self, request: &Request) -> Result<Response> {
@@ -137,6 +133,17 @@ impl Client {
 
         response.into_result()
     }
+}
+
+pub fn stop() -> Result<()> {
+    Client::open(reach()?)?.shutdown()
+}
+
+fn reach() -> Result<UnixStream> {
+    let path = socket::path()?;
+
+    UnixStream::connect(&path)
+        .with_context(|| format!("no daemon is listening on {}", path.display()))
 }
 
 pub fn start() -> Result<()> {

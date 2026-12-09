@@ -285,7 +285,7 @@ fn daemon(action: DaemonAction) -> Result<()> {
             }
         },
         DaemonAction::Stop => {
-            Client::connect()?.shutdown()?;
+            client::stop()?;
 
             println!("stopped");
         }
