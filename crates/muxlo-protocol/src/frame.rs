@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 pub const MAX_FRAME: u32 = 8 * 1024 * 1024;
 
 pub fn write<W: Write, T: Serialize>(writer: &mut W, value: &T) -> Result<()> {
@@ -64,7 +64,93 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+    use crate::message::{AgentState, Response, Scroll};
     use crate::message::{Request, SessionId};
+    use crate::screen;
+
+    #[test]
+    fn the_wire_format_is_pinned_to_the_protocol_version() {
+        let pinned: Vec<(&str, Vec<u8>)> = vec![
+            ("hello", encode(&Request::Hello { version: VERSION })),
+            ("status", encode(&Request::Status)),
+            (
+                "screen request",
+                encode(&Request::Screen {
+                    id: SessionId(7),
+                    since: 9,
+                }),
+            ),
+            (
+                "scroll request",
+                encode(&Request::Scroll {
+                    id: SessionId(7),
+                    how: Scroll::Up(11),
+                }),
+            ),
+            (
+                "agent request",
+                encode(&Request::Agent {
+                    id: SessionId(7),
+                    state: Some(AgentState::Waiting),
+                }),
+            ),
+            ("screen response", encode(&Response::Screen(sample()))),
+            ("unchanged", encode(&Response::Unchanged)),
+        ];
+
+        let shape: Vec<(&str, usize, u8)> = pinned
+            .iter()
+            .map(|(what, bytes)| (*what, bytes.len(), bytes[4]))
+            .collect();
+
+        assert_eq!(
+            shape,
+            vec![
+                ("hello", 6, 0),
+                ("status", 5, 1),
+                ("screen request", 7, 7),
+                ("scroll request", 8, 8),
+                ("agent request", 8, 10),
+                ("screen response", 38, 4),
+                ("unchanged", 5, 5),
+            ],
+            "the wire format changed, so bump VERSION in this file: without that the handshake \
+             lets a daemon still speaking the old format through, and the first reply it sends \
+             fails to decode"
+        );
+    }
+
+    fn encode<T: Serialize>(value: &T) -> Vec<u8> {
+        let mut out = Vec::new();
+
+        write(&mut out, value).expect("it should encode");
+
+        out
+    }
+
+    fn sample() -> screen::Screen {
+        screen::Screen {
+            size: screen::TerminalSize { rows: 1, cols: 2 },
+            cells: vec![
+                screen::Cell {
+                    ch: 'a',
+                    fg: screen::Color::Default,
+                    bg: screen::Color::Indexed(3),
+                    style: screen::Style::default(),
+                },
+                screen::Cell {
+                    ch: 'b',
+                    fg: screen::Color::Rgb(1, 2, 3),
+                    bg: screen::Color::Default,
+                    style: screen::Style::default(),
+                },
+            ],
+            cursor: Some(screen::Cursor { row: 0, col: 1 }),
+            app_cursor_keys: true,
+            revision: 5,
+            offset: 6,
+        }
+    }
 
     #[test]
     fn messages_survive_a_round_trip() {

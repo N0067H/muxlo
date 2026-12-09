@@ -29,6 +29,20 @@ Nothing is running yet. `muxlo` starts one by itself, so this only shows up from
 `muxlo daemon status` tells the two apart: a configuration problem is an error, a missing daemon is
 `not running`.
 
+## `could not decode a message` / `this daemon speaks protocol N and the client speaks M`
+
+A daemon from an older build is still running, and the message shapes have changed under it. The
+handshake is meant to catch this and say so plainly; if you got the decode error instead, the build you
+are running predates that being wired up.
+
+```sh
+muxlo daemon stop
+muxlo
+```
+
+Sessions that daemon was holding do not survive, because there is no way to talk to it. Take anything you
+need out of them first.
+
 ## My tabs are gone after a reboot
 
 They are supposed to be. The daemon holds running processes, and nothing about a PTY survives the machine

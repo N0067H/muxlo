@@ -588,6 +588,24 @@ Through the real binary with `XDG_CONFIG_HOME` pointed at a scratch directory:
 - no `.pending` file is left behind
 - `muxlo` with no command still opens the workspace
 
+## Protocol versions
+
+Adding `offset` to `Screen` and `Scroll` to `Request` changed the wire format without `frame::VERSION`
+moving off 1. postcard is not self-describing, so a daemon left running from before the change passed the
+handshake and then sent a reply the new client could not read: `could not decode a message - Hit the end
+of buffer, expected more data`. The check in `greet` was right all along; nothing ever gave it a reason to
+fire.
+
+VERSION is 2 now, and `the_wire_format_is_pinned_to_the_protocol_version` holds the encoded length and
+variant byte of seven representative messages, so the next change to the format fails a test that names
+the bump as the fix. The numbers in it were measured, not predicted - the first guess was wrong on two of
+the seven.
+
+Reproduced end to end by building the daemon from the commit before the change in a worktree and pointing
+the current client at it. It now stops with `this daemon speaks protocol 1 and the client speaks 2`, and
+the client adds `run muxlo daemon stop to end the one that is running, then start again`, which is the
+part the daemon cannot know to say.
+
 ## Documentation
 
 `docs/configuration.md` and `docs/troubleshooting.md` exist because the README cannot hold them: the full
@@ -604,7 +622,6 @@ Writing it turned up a small lie in `muxlo daemon status`. It reported `not runn
 failure at all, including `XDG_RUNTIME_DIR` being unset, which sends you looking for a dead daemon
 instead of a missing variable. It now resolves the socket path first, so a configuration problem is an
 error and only a genuinely absent daemon is `not running`.
-
 
 ## Scrolling
 

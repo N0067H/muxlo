@@ -120,9 +120,11 @@ impl Client {
             writer,
         };
 
-        client.ask(&Request::Hello {
-            version: frame::VERSION,
-        })?;
+        client
+            .ask(&Request::Hello {
+                version: frame::VERSION,
+            })
+            .context("run muxlo daemon stop to end the one that is running, then start again")?;
 
         Ok(client)
     }
