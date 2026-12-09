@@ -588,6 +588,24 @@ Through the real binary with `XDG_CONFIG_HOME` pointed at a scratch directory:
 - no `.pending` file is left behind
 - `muxlo` with no command still opens the workspace
 
+## Documentation
+
+`docs/configuration.md` and `docs/troubleshooting.md` exist because the README cannot hold them: the full
+action list, the key grammar and the error messages are things a user otherwise has to read source to
+find.
+
+Nothing in either was written from memory. Every action name, key name and section in the configuration
+reference was fed to the real binary through a `keys.toml` and none were rejected; the three error
+messages it quotes were produced rather than recalled. The troubleshooting page quotes `XDG_RUNTIME_DIR
+is not set`, `no daemon is listening on`, and the socket length complaint, all three triggered on purpose
+to copy the wording.
+
+Writing it turned up a small lie in `muxlo daemon status`. It reported `not running` for any connection
+failure at all, including `XDG_RUNTIME_DIR` being unset, which sends you looking for a dead daemon
+instead of a missing variable. It now resolves the socket path first, so a configuration problem is an
+error and only a genuinely absent daemon is `not running`.
+
+
 ## Scrolling
 
 Measuring memory turned up that `DEFAULT_SCROLLBACK` kept 10,000 lines per session that nobody could

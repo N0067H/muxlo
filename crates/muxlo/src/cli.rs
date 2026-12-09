@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use muxlo_protocol::message::SessionId;
+use muxlo_protocol::socket;
 
 use crate::agent;
 use crate::app;
@@ -288,17 +289,21 @@ fn daemon(action: DaemonAction) -> Result<()> {
 
             println!("stopped");
         }
-        DaemonAction::Status => match Client::connect() {
-            Ok(mut client) => {
-                let status = client.status()?;
+        DaemonAction::Status => {
+            socket::path()?;
 
-                println!(
-                    "running  pid {}  protocol {}  {} sessions",
-                    status.pid, status.version, status.sessions
-                );
+            match Client::connect() {
+                Ok(mut client) => {
+                    let status = client.status()?;
+
+                    println!(
+                        "running  pid {}  protocol {}  {} sessions",
+                        status.pid, status.version, status.sessions
+                    );
+                }
+                Err(_) => println!("not running"),
             }
-            Err(_) => println!("not running"),
-        },
+        }
     }
 
     Ok(())

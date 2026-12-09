@@ -234,7 +234,7 @@ costs an error line rather than a mangled screen.
 - [ ] Check it works in real terminal emulators
 - [x] Measure performance (output throughput, memory, idle CPU)
 - [x] README
-- [ ] User docs
+- [x] User docs
 - [x] GitHub Actions release pipeline
 - [x] Test on macOS (the CI runner is the machine)
 - [x] Pick a license

@@ -146,6 +146,12 @@ crates/muxlo/            the client
   app/prompt.rs          the command line, its history and its completions
   tests/workspace.rs     drives the real binary in a pty and reads the screen back
 
+docs/
+  roadmap.md             milestones, and the reasoning behind each decision
+  progress.md            what was actually verified, and how
+  configuration.md       every file, key, action and variable a user can set
+  troubleshooting.md     failures we have hit, with the message for each
+
 .github/workflows/
   ci.yml                 format, clippy and tests on Linux and macOS
   release.yml            on a v* tag: test, build, tarball, GitHub release

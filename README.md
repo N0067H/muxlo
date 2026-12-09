@@ -98,7 +98,8 @@ q = "quit"
 ```
 
 Sections are `global`, `normal`, `goto`, `space`, `next`, and `previous`. `none` removes a binding, and
-`quit` is an action with no default key. The status line hint and the palette are generated from whatever is bound, so
+`quit` is an action with no default key. Every section, key name and action is listed in
+[docs/configuration.md](docs/configuration.md). The status line hint and the palette are generated from whatever is bound, so
 neither can advertise a key you rebound. `space ?` lists them all.
 
 ## Projects
@@ -186,6 +187,11 @@ MIT or Apache-2.0, whichever you prefer - see [LICENSE-MIT](LICENSE-MIT) and
 [LICENSE-APACHE](LICENSE-APACHE). This is what the Rust ecosystem does: Apache-2.0 carries an explicit
 patent grant, MIT stays compatible with GPLv2, and taking either one means nobody has to pick between
 those.
+
+## When something is wrong
+
+[docs/troubleshooting.md](docs/troubleshooting.md) covers the failures we have actually hit, with the
+message muxlo prints for each.
 
 ## Contributing
 
