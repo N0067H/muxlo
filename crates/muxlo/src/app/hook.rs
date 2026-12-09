@@ -1,4 +1,6 @@
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -7,6 +9,8 @@ use crate::app::Mode;
 use crate::config;
 
 const FILE: &str = "hooks.toml";
+const PATIENCE: Duration = Duration::from_secs(1);
+const POLL: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,18 +44,39 @@ impl Hooks {
             return Ok(());
         };
 
-        let status = Command::new(&hook.program)
+        let child = Command::new(&hook.program)
             .args(&hook.args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()
+            .spawn()
             .with_context(|| format!("could not run {}", hook.program))?;
 
-        if !status.success() {
-            bail!("{} ended with {status}", hook.program);
+        wait_briefly(child, &hook.program)
+    }
+}
+
+fn wait_briefly(mut child: Child, program: &str) -> Result<()> {
+    let deadline = Instant::now() + PATIENCE;
+
+    loop {
+        let waited = child
+            .try_wait()
+            .with_context(|| format!("could not wait for {program}"))?;
+
+        match waited {
+            Some(status) if status.success() => return Ok(()),
+            Some(status) => bail!("{program} ended with {status}"),
+            None => {}
         }
 
-        Ok(())
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+
+            bail!("{program} took longer than a second, so it was stopped");
+        }
+
+        thread::sleep(POLL);
     }
 }

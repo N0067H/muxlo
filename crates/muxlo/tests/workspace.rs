@@ -241,6 +241,25 @@ fn a_key_an_input_method_composed_says_so_until_the_next_key() {
     );
 }
 
+#[test]
+fn a_hook_that_hangs_is_stopped_instead_of_taking_the_interface_with_it() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+    yard.hook("normal", "sleep", "30");
+
+    let mut muxlo = yard.open(&notes);
+    muxlo.wait_for("> notes");
+
+    muxlo.send(CTRL_G);
+    muxlo.wait_for("took longer than a second");
+
+    muxlo.send(CTRL_G);
+    muxlo.wait_for_screen(
+        |screen| screen.contains("INS"),
+        "the interface never answered again",
+    );
+}
+
 struct Yard {
     root: PathBuf,
 }

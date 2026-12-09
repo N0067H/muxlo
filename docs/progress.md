@@ -631,6 +631,13 @@ dozen places and emptied in none, so one failed hook hid the key hints for the r
 Every key starts by clearing it now. `deny_unknown_fields` closes the last gap, where `[norml]` was
 silently nothing at all.
 
+Waiting for the hook is the whole point - the keyboard has to have switched before the next key arrives -
+but waiting forever is not. `fcitx5-remote` answers in milliseconds; with fcitx5 dead it sits on a dbus
+timeout for twenty five seconds, and a hook that never returns froze every key including `ctrl+g`. The
+wait is now a second, polled every five milliseconds, and what is still running past that is killed,
+reaped and reported. `a_hook_that_hangs_is_stopped_instead_of_taking_the_interface_with_it` sets a hook
+to `sleep 30` and presses `ctrl+g` twice: the first draws the complaint, the second still reaches Insert.
+
 ## Protocol versions
 
 Adding `offset` to `Screen` and `Scroll` to `Request` changed the wire format without `frame::VERSION`

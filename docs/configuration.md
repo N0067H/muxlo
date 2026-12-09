@@ -124,13 +124,20 @@ program = "fcitx5-remote"
 args = ["-o"]
 ```
 
-muxlo runs the matching command every time the mode changes, and waits for it to finish. Both tables are
+muxlo runs the matching command every time the mode changes and waits for it to finish, because the
+point is that the keyboard has switched before the next key arrives. A command still running after a
+second is stopped and reported, so a hook cannot take the interface with it. Both tables are
 optional, and the shape is the one `projects.toml` uses for tabs: a `program`, run directly, and optional
 `args`. A command that cannot be run, or that ends badly, is reported on the status line, and a table or
 key muxlo does not know stops it at startup rather than being skipped.
 
 Quitting from anywhere but Insert runs the `insert` hook once more, so the keyboard you leave with is the
 one you arrived with.
+
+`fcitx5-remote -o` turns the input method on whether or not it was on before, so a shell session you were
+typing English into comes back composing. A script that reads `fcitx5-remote` into a file on the way into
+Normal mode, and switches back to what it says on the way out, gives you English in Normal mode and
+whatever you actually had in Insert.
 
 The reason this exists is the input method. Normal mode reads the letters your keyboard sends, so with a
 Korean, Japanese or Chinese input method switched on, `j` arrives as a syllable and no binding matches.
