@@ -588,6 +588,55 @@ Through the real binary with `XDG_CONFIG_HOME` pointed at a scratch directory:
 - no `.pending` file is left behind
 - `muxlo` with no command still opens the workspace
 
+## Scrolling
+
+Measuring memory turned up that `DEFAULT_SCROLLBACK` kept 10,000 lines per session that nobody could
+look at. No action scrolled, and `capture` sends `display_iter`, which is whatever the display offset
+points at - and nothing ever moved it. The 48 MB was being paid for nothing, and M4's "reattaching brings
+back the screen and the scrollback" was only half true, since the scrollback never crossed the socket.
+
+So the view moves instead of the buffer: `Request::Scroll { id, how }` with `Up`, `Down` and `Bottom`,
+which the daemon turns into `Term::scroll_display` and a revision bump so the next poll sees it. `Screen`
+carries the offset back, which is what the status line reads. `ctrl+u` and `ctrl+d` move half a screen,
+`g b` returns to the bottom, and entering Insert mode returns to the bottom on its own - typing at
+something you cannot see is never what you meant.
+
+Driven through a pty over 300 lines of output: each `ctrl+u` moved exactly 11 lines on a 23 row pane and
+the status read -11, -22, -33, -44 with the visible line numbers matching every time; `ctrl+d` walked back;
+`g b` and pressing `i` both returned to the bottom.
+
+That check also caught the harness lying. `cargo test -p muxlo` does not rebuild `muxlod`, because `muxlo`
+must not depend on it, so the integration tests were driving whatever daemon happened to be sitting in
+`target/debug`. A planted bug passed. The harness now compares the two binaries' timestamps and refuses to
+run against a daemon older than the client beside it, naming `cargo test --workspace` as the fix. With the
+workspace actually rebuilt, the same planted bug fails the test the way it should.
+
+## Performance
+
+Measured on this machine with `crates/muxlod/examples/throughput.rs` and `examples/footprint.rs`, both
+release builds, at a 50x200 grid.
+
+Output throughput: 34.5 MiB of 180 column lines parsed in 0.62s, or **56 MiB/s**. The same bytes with
+nobody parsing them run at about 885 MiB/s, so the VT parsing and grid writes cost roughly 16x. That is
+far above anything a build log or a `cat` produces, so it is not worth chasing.
+
+Memory: **2.4 MB** for a daemon holding nothing, **550 KB per idle session**, and **+48 MB** for one
+session whose 10,000 line scrollback is full of 200 column lines. The last number is the one to know:
+10,000 lines times 200 columns is 2M cells, and alacritty's grid is dense, so it is arithmetic rather
+than waste. Ten heavily scrolled sessions would be most of half a gigabyte. `DEFAULT_SCROLLBACK` is where
+that is decided, and nothing lets a user change it yet.
+
+Idle CPU, one session open and nothing happening: the daemon costs **0.3%** of a core and the interface
+**0.8%**. The interface was 3.7% before this was measured, because the loop redrew sixty times a second
+whether or not anything had changed. It now tracks whether anything did and skips the draw when nothing
+has, which took it to 0.8% without touching how fast output appears. What is left is the screen poll
+itself, one small round trip per frame, and that is the price of output showing up within 16ms rather
+than on a timer.
+
+Checked afterwards that output arriving with nobody touching the keyboard still draws: a backgrounded
+`sleep 3` then an echo was absent from the screen at two seconds and present at six, with no key pressed
+in between.
+
 CI was written at M0 and had never run: it triggered on `main` while the branch here is `master`. It also
 linted only the default targets, so `tests/workspace.rs` was outside it. Both fixed, and `release.yml`
 added beside it.

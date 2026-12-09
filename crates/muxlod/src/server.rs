@@ -111,6 +111,11 @@ impl Server {
                     None => Ok(Response::Unchanged),
                 }
             }
+            Request::Scroll { id, how } => {
+                self.with(id, |session| session.scroll(how))?;
+
+                Ok(Response::Done)
+            }
             Request::Kill { id } => {
                 self.manager()?.remove(id);
 

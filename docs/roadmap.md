@@ -123,15 +123,21 @@ Move the `session` module into the `muxlod` process. If we kept the ownership ru
 - [x] Reattach to a session and replay its screen state
 - [x] Daemon autostart, `muxlo daemon start|stop|status`
 - [x] `muxlo session list|kill`
-- [ ] `muxlo session attach`
 
 Event messages are not in yet. Nothing pushes: the client asks for a screen and the daemon answers, so a
 request and a response cover everything M4 needs. Events arrive at M5, when agent state gives them a
-producer. `session attach` waits for the same reason, since the TUI already reattaches on its own.
+producer.
+
+`muxlo session attach` was on this list and is not being built. It would put one session full screen with
+no sidebar, which sounds small until you write it: raw mode, resize forwarding, input forwarding and exit
+handling are a second interface next to the one we already have. The need it was meant to answer -
+getting back to a session the TUI did not own - the TUI answers on its own, by reattaching to every
+session the daemon holds for a project. Nothing in the tree ever referenced the command. If someone later
+wants one session with the chrome out of the way, that is a view inside the TUI, not a second program.
 
 Done when:
 - [x] Child processes keep running after the TUI exits
-- [x] Reattaching brings back the screen and the scrollback
+- [x] Reattaching brings back the screen
 - [x] A daemon that dies never leaves the outer terminal stuck in raw mode
 - [x] The socket is owner-only
 
@@ -226,7 +232,7 @@ costs an error line rather than a mangled screen.
 
 - [x] Integration tests
 - [ ] Check it works in real terminal emulators
-- [ ] Measure performance (output throughput, memory, idle CPU)
+- [x] Measure performance (output throughput, memory, idle CPU)
 - [x] README
 - [ ] User docs
 - [x] GitHub Actions release pipeline

@@ -174,6 +174,7 @@ Nothing else gets an abstraction. No traits, generics, or wrappers until we have
 ### Memory vs disk
 
 - Live things stay in memory only: running PTYs, screen buffers, scrollback.
+- Scrollback lives in the daemon and is reached by scrolling the view, not by sending it to the client.
 - Only long-lived things go to disk: project list, tab layout, settings.
 - Terminal output never goes to disk. The M4 restore replays the screen the daemon still holds in memory. It does not read a saved log.
 

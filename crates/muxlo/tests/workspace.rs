@@ -21,6 +21,7 @@ const SIDEBAR: usize = 19;
 const PATIENCE: Duration = Duration::from_secs(20);
 
 const CTRL_G: &str = "\u{7}";
+const CTRL_U: &str = "\u{15}";
 
 #[test]
 fn the_directory_we_start_in_opens_without_being_registered() {
@@ -115,6 +116,35 @@ fn an_agent_that_reports_in_marks_its_tab() {
     ));
 
     muxlo.wait_for_tab('+');
+}
+
+#[test]
+fn scrolling_back_reaches_output_that_left_the_screen() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+
+    let mut muxlo = yard.open(&notes);
+    muxlo.wait_for("> notes");
+
+    muxlo.send("for i in $(seq 1 300); do echo LINE_$i; done\r");
+    muxlo.wait_for("LINE_300");
+
+    muxlo.send(CTRL_G);
+    muxlo.send(CTRL_U);
+
+    muxlo.wait_until(
+        |line| line.contains("LINE_270"),
+        "scrolling back never reached the earlier output",
+    );
+
+    assert!(!muxlo.screen().contains("LINE_300"));
+
+    muxlo.send("gb");
+
+    muxlo.wait_until(
+        |line| line.contains("LINE_300"),
+        "jumping to the bottom never came back",
+    );
 }
 
 #[test]
@@ -364,5 +394,26 @@ impl Dimensions for Size {
 }
 
 fn muxlo_binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_muxlo"))
+    let muxlo = PathBuf::from(env!("CARGO_BIN_EXE_muxlo"));
+    let daemon = muxlo.with_file_name("muxlod");
+
+    let built = |path: &Path| {
+        fs::metadata(path)
+            .and_then(|found| found.modified())
+            .unwrap_or_else(|_| {
+                panic!(
+                    "{} is not built; run cargo test --workspace",
+                    path.display()
+                )
+            })
+    };
+
+    assert!(
+        built(&daemon) >= built(&muxlo),
+        "{} is older than the client beside it, so these tests would drive a stale daemon; \
+         run cargo test --workspace rather than -p muxlo",
+        daemon.display()
+    );
+
+    muxlo
 }

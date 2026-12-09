@@ -52,6 +52,8 @@ Normal mode moves around; Insert mode types into the terminal. `ctrl+g` switches
 | `g a` | last used tab |
 | `g h` `g l` | first / last tab |
 | `g g` `g e` | first / last project |
+| `ctrl+u` `ctrl+d` | scroll back / forward half a screen |
+| `g b` | jump to the bottom |
 | `]a` `[a` | next / previous agent waiting on you, across projects |
 | `space n` | new tab |
 | `space q` | close tab |
@@ -72,6 +74,10 @@ The command line:
 
 Any command can be shortened as far as it stays unambiguous, so `:o`, `:a`, `:p`, `:n`, `:c` and `:q` all
 reach their commands. A word that reaches none of them says so and nothing happens.
+
+Scrolling back is a mode thing: `ctrl+u` and `ctrl+d` only move the view in Normal mode, so `ctrl+u` still
+reaches the shell as kill-line when you are typing. The status line shows how far back you are, and going
+into Insert mode drops you at the bottom so you never type at something you cannot see.
 
 `tab` completes: command names, then project names after `:project`, directories after `:open`, and
 programs on your `PATH` after `:new`. It fills in as far as every candidate agrees, and once there is

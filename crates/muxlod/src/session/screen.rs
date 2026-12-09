@@ -33,6 +33,7 @@ pub(super) fn capture<T: EventListener>(term: &Term<T>, revision: u64) -> Screen
         cursor,
         app_cursor_keys: content.mode.contains(TermMode::APP_CURSOR),
         revision,
+        offset: content.display_offset as u16,
     }
 }
 

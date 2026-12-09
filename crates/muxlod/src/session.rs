@@ -5,11 +5,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
 use alacritty_terminal::event::VoidListener;
-use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::grid::{Dimensions, Scroll as Scrolling};
 use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use anyhow::{Context, Result, anyhow};
-use muxlo_protocol::message::{AgentState, SessionId};
+use muxlo_protocol::message::{AgentState, Scroll, SessionId};
 use muxlo_protocol::screen::{Screen, TerminalSize};
 use portable_pty::{
     Child, ChildKiller, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system,
@@ -192,6 +192,23 @@ impl Session {
             .map_err(|_| anyhow!("the session size is poisoned"))
     }
 
+    pub fn scroll(&self, how: Scroll) -> Result<()> {
+        let mut display = self
+            .terminal
+            .lock()
+            .map_err(|_| anyhow!("the terminal state is poisoned"))?;
+
+        let before = display.term.grid().display_offset();
+
+        display.term.scroll_display(scrolling(how));
+
+        if display.term.grid().display_offset() != before {
+            display.revision += 1;
+        }
+
+        Ok(())
+    }
+
     pub fn screen(&self, since: u64) -> Result<Option<Screen>> {
         let display = self
             .terminal
@@ -293,6 +310,14 @@ impl Dimensions for Grid {
 
     fn columns(&self) -> usize {
         self.0.cols as usize
+    }
+}
+
+fn scrolling(how: Scroll) -> Scrolling {
+    match how {
+        Scroll::Up(lines) => Scrolling::Delta(lines as i32),
+        Scroll::Down(lines) => Scrolling::Delta(-(lines as i32)),
+        Scroll::Bottom => Scrolling::Bottom,
     }
 }
 

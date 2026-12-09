@@ -28,6 +28,10 @@ pub enum Request {
         id: SessionId,
         since: u64,
     },
+    Scroll {
+        id: SessionId,
+        how: Scroll,
+    },
     Kill {
         id: SessionId,
     },
@@ -35,6 +39,13 @@ pub enum Request {
         id: SessionId,
         state: Option<AgentState>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Scroll {
+    Up(u16),
+    Down(u16),
+    Bottom,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

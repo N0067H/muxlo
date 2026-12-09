@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use muxlo_protocol::message::{AgentState, SessionId, SessionInfo, Spawn};
+use muxlo_protocol::message::{AgentState, Scroll, SessionId, SessionInfo, Spawn};
 use muxlo_protocol::screen::{self, Screen, TerminalSize};
 use ratatui::DefaultTerminal;
 use ratatui::Frame;
@@ -60,6 +60,7 @@ struct App {
     prompt: Prompt,
     palette: Palette,
     message: Option<String>,
+    dirty: bool,
     quit: bool,
 }
 
@@ -146,6 +147,7 @@ impl App {
             prompt: Prompt::default(),
             palette: Palette::default(),
             message: None,
+            dirty: true,
             quit: false,
         };
 
@@ -171,9 +173,13 @@ impl App {
             self.sync_size(terminal.get_frame().area())?;
             self.refresh()?;
 
-            terminal
-                .draw(|frame| self.render(frame))
-                .context("could not draw the interface")?;
+            if self.dirty {
+                terminal
+                    .draw(|frame| self.render(frame))
+                    .context("could not draw the interface")?;
+
+                self.dirty = false;
+            }
 
             self.handle_events()?;
             self.close_exited()?;
@@ -189,10 +195,15 @@ impl App {
             return Ok(());
         }
 
-        self.size = TerminalSize {
+        let size = TerminalSize {
             rows: grid.height,
             cols: grid.width,
         };
+
+        if size != self.size {
+            self.size = size;
+            self.dirty = true;
+        }
 
         let stale: Vec<SessionId> = self
             .workspaces
@@ -225,6 +236,7 @@ impl App {
 
     fn refresh(&mut self) -> Result<()> {
         let Some(id) = self.active_id() else {
+            self.dirty |= self.screen.is_some() || self.shown.is_some();
             self.screen = None;
             self.shown = None;
 
@@ -238,6 +250,11 @@ impl App {
 
         if let Some(screen) = self.client.screen(id, since)? {
             self.screen = Some(screen);
+            self.dirty = true;
+        }
+
+        if self.shown != Some(id) {
+            self.dirty = true;
         }
 
         self.shown = Some(id);
@@ -264,6 +281,7 @@ impl App {
 
         if let Event::Key(key) = event::read().context("could not read a terminal event")? {
             self.handle_key(key);
+            self.dirty = true;
         }
 
         Ok(())
@@ -271,7 +289,7 @@ impl App {
 
     fn handle_key(&mut self, key: KeyEvent) {
         if self.keymap.action(Section::Global, key) == Some(Action::ToggleMode) {
-            self.mode = self.mode.toggled();
+            self.change_mode(self.mode.toggled());
             self.prompt.clear();
 
             return;
@@ -299,8 +317,8 @@ impl App {
         let projects = self.workspaces.len();
 
         match action {
-            Action::ToggleMode => self.mode = self.mode.toggled(),
-            Action::Insert => self.mode = Mode::Insert,
+            Action::ToggleMode => self.change_mode(self.mode.toggled()),
+            Action::Insert => self.change_mode(Mode::Insert),
             Action::Command => self.mode = Mode::Command,
             Action::Palette => self.open_palette(),
             Action::Prefix(prefix) => self.mode = Mode::Normal(Some(prefix)),
@@ -316,6 +334,9 @@ impl App {
             Action::LastProject => self.enter(projects - 1),
             Action::NewTab => self.open_tab(&default_shell(), Vec::new()),
             Action::CloseTab => self.close_active_tab(),
+            Action::ScrollUp => self.scroll(Scroll::Up(self.half())),
+            Action::ScrollDown => self.scroll(Scroll::Down(self.half())),
+            Action::ScrollBottom => self.scroll(Scroll::Bottom),
             Action::NextWaiting => self.jump_to_waiting(1),
             Action::PreviousWaiting => self.jump_to_waiting(-1),
             Action::Quit => self.quit = true,
@@ -496,6 +517,28 @@ impl App {
         }
     }
 
+    fn change_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+
+        if mode == Mode::Insert {
+            self.scroll(Scroll::Bottom);
+        }
+    }
+
+    fn scroll(&mut self, how: Scroll) {
+        let Some(id) = self.active_id() else {
+            return;
+        };
+
+        if let Err(error) = self.client.scroll(id, how) {
+            self.message = Some(format_error(error));
+        }
+    }
+
+    fn half(&self) -> u16 {
+        (self.size.rows / 2).max(1)
+    }
+
     fn open_path(&mut self, path: &Path) {
         match Project::open(path) {
             Ok(project) => {
@@ -601,6 +644,7 @@ impl App {
         }
 
         self.checked = Instant::now();
+        self.dirty = true;
 
         let live = self.client.sessions()?;
 
@@ -819,9 +863,14 @@ impl App {
             .status(&workspace.project.path)
             .map_or_else(String::new, |status| format!(" {}", status.head));
 
+        let scrolled = match self.screen.as_ref().map_or(0, |screen| screen.offset) {
+            0 => String::new(),
+            lines => format!(" -{lines}"),
+        };
+
         let position = match workspace.tabs.get(workspace.active) {
             Some(tab) => format!(
-                " {}{head}  {}/{} {}{}  ",
+                " {}{head}  {}/{} {}{}{scrolled}  ",
                 workspace.project.name,
                 workspace.active + 1,
                 workspace.tabs.len(),

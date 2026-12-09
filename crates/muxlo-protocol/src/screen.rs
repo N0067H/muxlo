@@ -13,6 +13,7 @@ pub struct Screen {
     pub cursor: Option<Cursor>,
     pub app_cursor_keys: bool,
     pub revision: u64,
+    pub offset: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

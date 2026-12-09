@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use muxlo_protocol::frame;
 use muxlo_protocol::message::{
-    AgentState, Request, Response, SessionId, SessionInfo, Spawn, Status,
+    AgentState, Request, Response, Scroll, SessionId, SessionInfo, Spawn, Status,
 };
 use muxlo_protocol::screen::{Screen, TerminalSize};
 use muxlo_protocol::socket;
@@ -88,6 +88,12 @@ impl Client {
             Response::Unchanged => Ok(None),
             other => unexpected(other),
         }
+    }
+
+    pub fn scroll(&mut self, id: SessionId, how: Scroll) -> Result<()> {
+        self.ask(&Request::Scroll { id, how })?;
+
+        Ok(())
     }
 
     pub fn kill(&mut self, id: SessionId) -> Result<()> {
