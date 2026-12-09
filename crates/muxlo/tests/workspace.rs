@@ -205,6 +205,42 @@ fn leaving_insert_mode_runs_the_hook_we_configured() {
     assert!(marker.exists(), "the hook never ran");
 }
 
+#[test]
+fn quitting_from_normal_mode_hands_the_keyboard_back() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+    let marker = yard.root.join("handed-back");
+    yard.hook("insert", "touch", &marker.to_string_lossy());
+
+    let mut muxlo = yard.open(&notes);
+    muxlo.wait_for("> notes");
+
+    muxlo.send(CTRL_G);
+    muxlo.send(":q\r");
+    muxlo.wait_for_exit();
+
+    assert!(marker.exists(), "the keyboard was never handed back");
+}
+
+#[test]
+fn a_key_an_input_method_composed_says_so_until_the_next_key() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+
+    let mut muxlo = yard.open(&notes);
+    muxlo.wait_for("> notes");
+
+    muxlo.send(CTRL_G);
+    muxlo.send("\u{3153}");
+    muxlo.wait_for("input method");
+
+    muxlo.send("i");
+    muxlo.wait_for_screen(
+        |screen| !screen.contains("input method"),
+        "the complaint never went away",
+    );
+}
+
 struct Yard {
     root: PathBuf,
 }
@@ -338,6 +374,20 @@ impl Muxlo {
             .write_all(keys.as_bytes())
             .expect("the keys should reach muxlo");
         self.keys.flush().expect("the keys should reach muxlo");
+    }
+
+    fn wait_for_exit(&mut self) {
+        let deadline = Instant::now() + PATIENCE;
+
+        while Instant::now() < deadline {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        panic!("muxlo never quit");
     }
 
     fn sidebar(&self) -> String {

@@ -9,12 +9,14 @@ use crate::config;
 const FILE: &str = "hooks.toml";
 
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Hooks {
     normal: Option<Hook>,
     insert: Option<Hook>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Hook {
     program: String,
 

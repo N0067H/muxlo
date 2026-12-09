@@ -126,7 +126,11 @@ args = ["-o"]
 
 muxlo runs the matching command every time the mode changes, and waits for it to finish. Both tables are
 optional, and the shape is the one `projects.toml` uses for tabs: a `program`, run directly, and optional
-`args`. A command that cannot be run, or that ends badly, is reported on the status line.
+`args`. A command that cannot be run, or that ends badly, is reported on the status line, and a table or
+key muxlo does not know stops it at startup rather than being skipped.
+
+Quitting from anywhere but Insert runs the `insert` hook once more, so the keyboard you leave with is the
+one you arrived with.
 
 The reason this exists is the input method. Normal mode reads the letters your keyboard sends, so with a
 Korean, Japanese or Chinese input method switched on, `j` arrives as a syllable and no binding matches.

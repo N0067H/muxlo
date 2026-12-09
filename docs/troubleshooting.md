@@ -99,7 +99,8 @@ with the keys that actually reach it - if your key is not there, check which sec
 
 The terminal hands muxlo characters, not keys. With an input method switched on, `j` arrives as `ㅓ`
 and matches no binding, so Normal mode looks dead while `ctrl+g` and the arrows keep working - those
-never go through the input method.
+never go through the input method. A composed key nothing is bound to says `an input method sent that
+key - see hooks.toml` on the status line, and the next key clears it.
 
 muxlo cannot reach the input method, but your input method has a command that can. Put it in
 `hooks.toml` and the mode switch carries the keyboard with it:

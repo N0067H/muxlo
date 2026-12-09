@@ -622,6 +622,15 @@ method on the machine muxlo runs on, which rules out ssh.
 `leaving_insert_mode_runs_the_hook_we_configured` drives the real binary with a `hooks.toml` and looks
 for what the command left behind.
 
+The hook alone still left the experience half finished. Normal mode dropped a key nothing was bound to
+without a word, which is exactly the symptom an input method produces, so a composed key with no binding
+now names itself on the status line - the diagnosis, where `hooks.toml` is the cure. Quitting from
+anywhere but Insert runs the `insert` hook once more, so `ctrl+g` then `:q` no longer drops you back in
+the shell with the keyboard muxlo switched. And the status line never cleared: `message` was set in a
+dozen places and emptied in none, so one failed hook hid the key hints for the rest of the session.
+Every key starts by clearing it now. `deny_unknown_fields` closes the last gap, where `[norml]` was
+silently nothing at all.
+
 ## Protocol versions
 
 Adding `offset` to `Screen` and `Scroll` to `Request` changed the wire format without `frame::VERSION`

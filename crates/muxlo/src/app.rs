@@ -35,6 +35,7 @@ const STARTUP_SIZE: TerminalSize = TerminalSize { rows: 24, cols: 80 };
 const UNKNOWN_SIZE: TerminalSize = TerminalSize { rows: 0, cols: 0 };
 
 const INSERT_HINT: &str = "ctrl+g normal";
+const COMPOSED_KEY: &str = "an input method sent that key - see hooks.toml";
 const EMPTY_HINT: &str = "no tabs here - press space n to open one";
 const PALETTE_HINT: &str = "enter run  esc cancel  up/down choose";
 
@@ -166,9 +167,15 @@ impl App {
 
     fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         let outcome = self.event_loop(terminal);
+
+        let restored = match self.mode {
+            Mode::Insert => Ok(()),
+            Mode::Normal(_) | Mode::Command | Mode::Palette => self.hooks.run(Mode::Insert),
+        };
+
         let saved = saved_layout(&self.workspaces).save();
 
-        outcome.and(saved)
+        outcome.and(restored).and(saved)
     }
 
     fn event_loop(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
@@ -295,6 +302,8 @@ impl App {
     }
 
     fn handle_key(&mut self, key: KeyEvent) {
+        self.message = None;
+
         if self.keymap.action(Section::Global, key) == Some(Action::ToggleMode) {
             self.change_mode(self.mode.toggled());
             self.prompt.clear();
@@ -314,9 +323,17 @@ impl App {
             self.mode = Mode::Normal(None);
         }
 
-        if let Some(action) = self.keymap.action(section, key) {
-            self.act(action);
-        }
+        let Some(action) = self.keymap.action(section, key) else {
+            if let KeyCode::Char(character) = key.code
+                && !character.is_ascii()
+            {
+                self.message = Some(COMPOSED_KEY.to_string());
+            }
+
+            return;
+        };
+
+        self.act(action);
     }
 
     fn act(&mut self, action: Action) {
