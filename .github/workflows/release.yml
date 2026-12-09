@@ -33,7 +33,7 @@ jobs:
           staging="muxlo-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir "$staging"
           cp "target/${{ matrix.target }}/release/muxlo" "target/${{ matrix.target }}/release/muxlod" "$staging/"
-          cp README.md "$staging/"
+          cp README.md LICENSE-MIT LICENSE-APACHE "$staging/"
           tar czf "$staging.tar.gz" "$staging"
           shasum -a 256 "$staging.tar.gz" > "$staging.tar.gz.sha256"
 

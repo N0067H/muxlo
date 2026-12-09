@@ -611,6 +611,11 @@ test it is meant to skip, and the seven pty integration tests passed there in 1.
 we were unsure about was fine: macOS puts its temporary directories under `/var/folders/...`, which stays
 inside the 103 byte limit `socket::path()` enforces.
 
+The daemon outliving the terminal that started it was an open worry, because `muxlod` never calls
+`setsid`. Started from a pty which was then closed, it stayed up and answered `daemon status`, with `ps`
+showing no controlling terminal and its own process group. The `.process_group(0)` in `client::start` is
+doing the job on its own.
+
 Still unproven: the release job. `gh release create` has never run, because no `v*` tag has been pushed.
 
 `tests/workspace.rs` turns the pty driving that every milestone was checked by hand into seven tests.

@@ -231,7 +231,7 @@ costs an error line rather than a mangled screen.
 - [ ] User docs
 - [x] GitHub Actions release pipeline
 - [x] Test on macOS (the CI runner is the machine)
-- [ ] Pick a license (needs user approval)
+- [x] Pick a license
 - [ ] Publish and register packages (needs user approval)
 
 ---

@@ -174,6 +174,13 @@ your runtime directory, and nothing from a session is ever written to disk.
 
 `muxlo daemon status|start|stop` and `muxlo session list|kill` reach the daemon directly.
 
+## License
+
+MIT or Apache-2.0, whichever you prefer - see [LICENSE-MIT](LICENSE-MIT) and
+[LICENSE-APACHE](LICENSE-APACHE). This is what the Rust ecosystem does: Apache-2.0 carries an explicit
+patent grant, MIT stays compatible with GPLv2, and taking either one means nobody has to pick between
+those.
+
 ## Contributing
 
 `AGENTS.md` is the working agreement: what the project is, the decisions behind it and what each cost, and
@@ -181,3 +188,5 @@ the rules for changing it. `docs/roadmap.md` tracks the milestones and `docs/pro
 actually verified by hand.
 
 Before sending anything: `cargo +nightly fmt`, `cargo clippy -- -D warnings`, `cargo test`.
+
+Contributions are taken under the same dual license, with no further conditions.
