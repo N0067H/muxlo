@@ -229,8 +229,8 @@ costs an error line rather than a mangled screen.
 - [ ] Measure performance (output throughput, memory, idle CPU)
 - [x] README
 - [ ] User docs
-- [ ] GitHub Actions release pipeline
-- [ ] Test on macOS (once we have a machine)
+- [x] GitHub Actions release pipeline
+- [ ] Test on macOS (the CI runner is the machine; unverified until the first push)
 - [ ] Pick a license (needs user approval)
 - [ ] Publish and register packages (needs user approval)
 

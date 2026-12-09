@@ -588,6 +588,20 @@ Through the real binary with `XDG_CONFIG_HOME` pointed at a scratch directory:
 - no `.pending` file is left behind
 - `muxlo` with no command still opens the workspace
 
+CI was written at M0 and had never run: it triggered on `main` while the branch here is `master`. It also
+linted only the default targets, so `tests/workspace.rs` was outside it. Both fixed, and `release.yml`
+added beside it.
+
+Every command in both workflows was run locally first. `cargo +nightly fmt --check`, the widened
+`cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` all pass, and the
+release packing step produced `muxlo-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` holding `muxlo`, `muxlod` and
+the README, with a `shasum -a 256` beside it. The integration tests were also run under `env -i` with no
+`SHELL` and no `XDG_RUNTIME_DIR`, which is what a runner looks like, and all seven passed.
+
+What is not verified: anything that only happens on GitHub. No workflow has run there yet, so the macOS
+leg of the matrix and the release job's `gh release create` are both unproven until the first push and the
+first tag.
+
 `tests/workspace.rs` turns the pty driving that every milestone was checked by hand into seven tests.
 Each one opens a throwaway `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, runs the real `muxlo` binary on a real
 pty, and feeds the output through the same `alacritty_terminal` parser the daemon uses, so assertions are
