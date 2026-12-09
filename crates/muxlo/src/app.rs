@@ -60,6 +60,7 @@ struct App {
     prompt: Prompt,
     palette: Palette,
     message: Option<String>,
+    chrome: bool,
     dirty: bool,
     quit: bool,
 }
@@ -147,6 +148,7 @@ impl App {
             prompt: Prompt::default(),
             palette: Palette::default(),
             message: None,
+            chrome: true,
             dirty: true,
             quit: false,
         };
@@ -189,7 +191,7 @@ impl App {
     }
 
     fn sync_size(&mut self, area: Rect) -> Result<()> {
-        let grid = panes(area).grid;
+        let grid = panes(area, self.chrome).grid;
 
         if grid.width == 0 || grid.height == 0 {
             return Ok(());
@@ -334,6 +336,10 @@ impl App {
             Action::LastProject => self.enter(projects - 1),
             Action::NewTab => self.open_tab(&default_shell(), Vec::new()),
             Action::CloseTab => self.close_active_tab(),
+            Action::ToggleChrome => {
+                self.chrome = !self.chrome;
+                self.dirty = true;
+            }
             Action::ScrollUp => self.scroll(Scroll::Up(self.half())),
             Action::ScrollDown => self.scroll(Scroll::Down(self.half())),
             Action::ScrollBottom => self.scroll(Scroll::Bottom),
@@ -695,11 +701,14 @@ impl App {
 
 impl App {
     fn render(&self, frame: &mut Frame) {
-        let panes = panes(frame.area());
+        let panes = panes(frame.area(), self.chrome);
 
-        self.render_sidebar(frame, panes.sidebar);
         self.render_grid(frame, panes.grid);
-        self.render_status(frame, panes.status);
+
+        if self.chrome {
+            self.render_sidebar(frame, panes.sidebar);
+            self.render_status(frame, panes.status);
+        }
 
         if self.mode == Mode::Palette {
             self.render_palette(frame, panes.grid);
@@ -961,7 +970,15 @@ struct Panes {
     status: Rect,
 }
 
-fn panes(area: Rect) -> Panes {
+fn panes(area: Rect, chrome: bool) -> Panes {
+    if !chrome {
+        return Panes {
+            sidebar: Rect::ZERO,
+            grid: area,
+            status: Rect::ZERO,
+        };
+    }
+
     let [body, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
     let [sidebar, grid] =
         Layout::horizontal([Constraint::Length(SIDEBAR_WIDTH), Constraint::Min(1)]).areas(body);

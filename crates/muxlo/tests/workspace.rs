@@ -148,6 +148,27 @@ fn scrolling_back_reaches_output_that_left_the_screen() {
 }
 
 #[test]
+fn hiding_the_sidebar_leaves_only_the_session() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+
+    let mut muxlo = yard.open(&notes);
+    muxlo.wait_for("PROJECTS");
+
+    muxlo.send(CTRL_G);
+    muxlo.send(" z");
+
+    muxlo.wait_for_screen(
+        |screen| !screen.contains("PROJECTS") && !screen.contains("TABS"),
+        "the sidebar never went away",
+    );
+
+    muxlo.send(" z");
+
+    muxlo.wait_for("PROJECTS");
+}
+
+#[test]
 fn a_session_outlives_the_interface_that_started_it() {
     let yard = Yard::new();
     let notes = yard.directory("notes");
@@ -308,6 +329,18 @@ impl Muxlo {
             |line| line.contains(&owned),
             &format!("{needle:?} never showed up"),
         );
+    }
+
+    fn wait_for_screen(&mut self, matches: impl Fn(&str) -> bool, complaint: &str) {
+        let deadline = Instant::now() + PATIENCE;
+
+        loop {
+            if matches(&self.screen()) {
+                return;
+            }
+
+            self.pump(deadline, complaint);
+        }
     }
 
     fn wait_for_tab(&mut self, mark: char) {

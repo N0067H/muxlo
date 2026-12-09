@@ -106,8 +106,11 @@ Your terminal sees one grid of characters. muxlo draws the sidebar and the pane 
 selection dragged across lines takes the sidebar and the `|` with it. Every multiplexer that draws its own
 chrome has this.
 
-Use your terminal's rectangular selection to take the pane columns only. In kitty that is `ctrl+alt` and
-drag; most others have an equivalent, often on `alt`.
+`space z` hides the sidebar and the status line, so the session has every column and an ordinary drag
+copies it alone. Press it again to bring them back.
+
+Failing that, your terminal's rectangular selection takes the pane columns only. In kitty that is
+`ctrl+alt` and drag; most others have an equivalent, often on `alt`.
 
 ## Something looks wrong on screen
 

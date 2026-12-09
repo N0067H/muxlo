@@ -595,10 +595,17 @@ status line and the colours all came out right.
 
 One thing came out of that, and it is not a bug we can fix from here. Selecting text with the mouse takes
 the sidebar and the separator along with it, because the terminal sees one grid of characters and has no
-idea muxlo drew two regions into it. Rectangular selection is the way out today - `ctrl+alt` and drag in
-kitty, per its own documentation. The real answer is a view with the chrome hidden, which is the same
-thing `muxlo session attach` was reaching for and the reason that note says it belongs inside the
-interface rather than as a second program.
+idea muxlo drew two regions into it. Rectangular selection is a way out - `ctrl+alt` and drag in kitty, per
+its own documentation - but the real answer is a view with the chrome hidden, which is the same thing
+`muxlo session attach` was reaching for and the reason that note says it belongs inside the interface
+rather than as a second program. So `space z` now takes the sidebar and the status line away and hands
+the session every column; an ordinary drag then copies the session and nothing else.
+
+It is a `chrome` flag that `panes` reads, nothing more: with it off the grid is the whole area and the
+other two regions are `Rect::ZERO`. Checked in a 90 column pty, where the shell reported `COLUMNS=70` with
+the sidebar and `COLUMNS=90` without, so the resize reaches the child rather than just the drawing. The
+palette still renders over the top, which is what gets you back if you forget the key. Making the toggle
+a no-op fails `hiding_the_sidebar_leaves_only_the_session`.
 
 ## Protocol versions
 

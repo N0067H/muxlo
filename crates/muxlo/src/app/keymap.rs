@@ -33,6 +33,7 @@ pub enum Action {
     CloseTab,
     NextWaiting,
     PreviousWaiting,
+    ToggleChrome,
     ScrollUp,
     ScrollDown,
     ScrollBottom,
@@ -309,6 +310,7 @@ impl FromStr for Action {
             "last-project" => Ok(Action::LastProject),
             "new-tab" => Ok(Action::NewTab),
             "close-tab" => Ok(Action::CloseTab),
+            "toggle-chrome" => Ok(Action::ToggleChrome),
             "scroll-up" => Ok(Action::ScrollUp),
             "scroll-down" => Ok(Action::ScrollDown),
             "scroll-bottom" => Ok(Action::ScrollBottom),
@@ -343,6 +345,7 @@ impl Action {
             Action::LastProject => "last project",
             Action::NewTab => "new tab",
             Action::CloseTab => "close tab",
+            Action::ToggleChrome => "toggle the sidebar",
             Action::ScrollUp => "scroll up",
             Action::ScrollDown => "scroll down",
             Action::ScrollBottom => "jump to the bottom",
@@ -415,6 +418,7 @@ const ORDER: &[Action] = &[
     Action::LastProject,
     Action::NewTab,
     Action::CloseTab,
+    Action::ToggleChrome,
     Action::ScrollUp,
     Action::ScrollDown,
     Action::ScrollBottom,
@@ -486,6 +490,7 @@ const DEFAULTS: &[(Section, &str, Action)] = &[
     (Section::Goto, "e", Action::LastProject),
     (Section::Space, "n", Action::NewTab),
     (Section::Space, "q", Action::CloseTab),
+    (Section::Space, "z", Action::ToggleChrome),
     (Section::Space, "?", Action::Palette),
     (Section::Normal, "ctrl+u", Action::ScrollUp),
     (Section::Normal, "ctrl+d", Action::ScrollDown),
@@ -575,7 +580,7 @@ mod tests {
 
         assert_eq!(
             keymap.hint(Section::Space),
-            "n new tab  q close tab  ? command palette"
+            "n new tab  q close tab  z toggle the sidebar  ? command palette"
         );
         assert_eq!(keymap.hint(Section::Next), "a next waiting");
         assert_eq!(
@@ -594,7 +599,7 @@ mod tests {
 
         assert_eq!(
             keymap.hint(Section::Space),
-            "q close tab  ? command palette"
+            "q close tab  z toggle the sidebar  ? command palette"
         );
     }
 
@@ -612,7 +617,7 @@ mod tests {
 
         assert_eq!(
             keymap.hint(Section::Space),
-            "w new tab  q close tab  ? command palette"
+            "w new tab  q close tab  z toggle the sidebar  ? command palette"
         );
     }
 

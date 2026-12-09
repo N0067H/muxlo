@@ -57,6 +57,7 @@ Normal mode moves around; Insert mode types into the terminal. `ctrl+g` switches
 | `]a` `[a` | next / previous agent waiting on you, across projects |
 | `space n` | new tab |
 | `space q` | close tab |
+| `space z` | hide the sidebar, giving the session the whole terminal |
 | `space ?` | command palette |
 | `i` | insert mode |
 | `:` | command line |
@@ -74,6 +75,10 @@ The command line:
 
 Any command can be shortened as far as it stays unambiguous, so `:o`, `:a`, `:p`, `:n`, `:c` and `:q` all
 reach their commands. A word that reaches none of them says so and nothing happens.
+
+`space z` takes the sidebar and the status line away and gives the session every column. Selecting text
+with the mouse then copies the session and nothing else, which is the one thing a terminal cannot do for
+you while muxlo is drawing two regions into its grid.
 
 Scrolling back is a mode thing: `ctrl+u` and `ctrl+d` only move the view in Normal mode, so `ctrl+u` still
 reaches the shell as kill-line when you are typing. The status line shows how far back you are, and going

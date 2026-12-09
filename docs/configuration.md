@@ -98,6 +98,7 @@ Single characters are themselves: `a`, `:`, `?`, `1`. Named keys are `space`, `e
 | `first-project` `last-project` | | `g` `e` in `goto` |
 | `new-tab` | a shell, in this project | `n` in `space` |
 | `close-tab` | | `q` in `space` |
+| `toggle-chrome` | hide or show the sidebar and status line | `z` in `space` |
 | `scroll-up` `scroll-down` | half a screen through the scrollback | `ctrl+u` `ctrl+d` |
 | `scroll-bottom` | back to the live end | `b` in `goto` |
 | `next-waiting` `previous-waiting` | the next agent wanting you, across projects | `a` in `next` and `previous` |
