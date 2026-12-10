@@ -94,6 +94,22 @@ Both interfaces are now in. Claude Code runs a command per hook event with the p
 
 A session carries `MUXLO_SESSION` so a hook can name itself. A hook that fails says so on stderr and exits zero: a muxlo problem must never disturb the agent it is watching.
 
+### Who gets the mouse
+
+muxlo holds the mouse, and the session has first claim on every event inside its pane.
+
+Not holding it was not neutral. A terminal that sees the alternate screen with no application on the
+pointer turns the wheel into arrow keys, so the wheel was already reaching the session - as `up` and
+`down`, which a line editor reads as the previous command and the sidebar reads as the previous project.
+
+So `Screen` carries a `Mouse` beside `app_cursor_keys`, and the client forwards an encoded report to the
+pty whenever the program inside asked the terminal for the mouse. Only when nothing asked does the wheel
+move muxlo's own view. The sidebar and the status line drop mouse events entirely.
+
+The price is that a terminal gives drags to whoever holds the mouse, so a plain drag no longer selects
+text and `shift` and drag is the way back. That is a real loss against `space z`, and the user took it
+to get the wheel. Both are in the README and in `docs/troubleshooting.md`.
+
 ### Terminal emulation library
 
 `alacritty_terminal` 0.26.0 for parsing and the screen grid. `portable-pty` 0.9.0 for the PTY itself.

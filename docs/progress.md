@@ -599,7 +599,8 @@ idea muxlo drew two regions into it. Rectangular selection is a way out - `ctrl+
 its own documentation - but the real answer is a view with the chrome hidden, which is the same thing
 `muxlo session attach` was reaching for and the reason that note says it belongs inside the interface
 rather than as a second program. So `space z` now takes the sidebar and the status line away and hands
-the session every column; an ordinary drag then copies the session and nothing else.
+the session every column; a drag there copies the session and nothing else. It has to be a `shift` drag
+since muxlo took the mouse - see Mouse below, which supersedes the plain drag this paragraph described.
 
 It is a `chrome` flag that `panes` reads, nothing more: with it off the grid is the whole area and the
 other two regions are `Rect::ZERO`. Checked in a 90 column pty, where the shell reported `COLUMNS=70` with
@@ -646,10 +647,11 @@ handshake and then sent a reply the new client could not read: `could not decode
 of buffer, expected more data`. The check in `greet` was right all along; nothing ever gave it a reason to
 fire.
 
-VERSION is 2 now, and `the_wire_format_is_pinned_to_the_protocol_version` holds the encoded length and
+VERSION is 3 now, and `the_wire_format_is_pinned_to_the_protocol_version` holds the encoded length and
 variant byte of seven representative messages, so the next change to the format fails a test that names
 the bump as the fix. The numbers in it were measured, not predicted - the first guess was wrong on two of
-the seven.
+the seven. It earned its keep at 3: adding `Mouse` to `Screen` grew the pinned screen response from 38
+bytes to 41, and the test failed before anything else did.
 
 Reproduced end to end by building the daemon from the commit before the change in a worktree and pointing
 the current client at it. It now stops with `this daemon speaks protocol 1 and the client speaks 2`, and
@@ -710,6 +712,46 @@ check sat in `muxlo_binary()`, which `Yard::drop` calls during teardown, so the 
 unwinding and aborted the whole test binary with a core dump. The harness now only asserts the daemon
 exists, and teardown does not go anywhere that can panic. Running the workspace rather than one package
 is a rule for the person at the keyboard, which is what `AGENTS.md` and CI already say.
+
+## Mouse
+
+Reported from the other side of the screen: running Claude Code in a tab, the wheel moved the prompt
+history instead of the conversation. Nothing in muxlo read the wheel, and nothing in muxlo was wrong
+about the wheel either - `ratatui::try_init` takes raw mode and the alternate screen and no mouse, so
+kitty saw the alternate screen with no application holding the pointer and did what terminals do there:
+it turned each tick into an up or down arrow and sent it as a keystroke. muxlo forwarded the arrow to
+the session, and a line editor reads an arrow as the previous command. Over the sidebar the same arrow
+hit `previous-project`. The agent's own full-screen setting changes none of that, because the alternate
+screen kitty is looking at is muxlo's either way.
+
+So muxlo holds the mouse now, and the session gets first claim on it. `Screen` carries a `Mouse` beside
+`app_cursor_keys` - `Off`, or `On` with the tracking the program asked for and the encoding it wants -
+read off `TermMode` the same way, so the client knows what the program inside wants without guessing.
+Over the sidebar or the status line a mouse event is dropped. Over the session it is encoded and written
+to the pty when the program asked for the mouse, and otherwise the wheel moves muxlo's own view three
+lines a tick. A `Drag` needs 1002, a bare `Moved` needs 1003, so a program that asked only for clicks is
+not buried in motion it never wanted.
+
+The encoding is `Mouse::On`'s own business rather than a flag: SGR writes `CSI < b ; x ; y M`, and the
+legacy form writes the three offset bytes and gives up past column 223, which is that protocol's limit
+and not something to work around. Coordinates are translated into the pane, so the sidebar's twenty
+columns never reach the program.
+
+Two tests drive it through a real pty. The wheel over the sidebar leaves a 300 line session where it was
+while the wheel over the session walks it back; and a session that ran `printf '\033[?1000h\033[?1006h'`
+before `cat -v` gets `^[[<64;30;10M` for a tick sent at column 50 of a 100 column terminal, which is the
+same event with the sidebar subtracted.
+
+Writing the second one took three wrong runs, all the same mistake: `wait_for("READY")` matched the shell
+echoing the command line that contains `echo READY`, so the test sent the wheel before zsh had run
+anything. `echo RE''ADY` is the fix - the typed line and the output no longer read the same. Worth
+remembering for any test that waits on a word it also types.
+
+The price, and the user chose it knowing: a terminal gives drags to whoever holds the mouse, so a plain
+drag no longer selects text. `shift` and drag is the way back, and it is in the README and in
+troubleshooting. `DisableMouseCapture` runs on the way out and from a panic hook installed before
+ratatui's, so ratatui restores the screen and ours releases the mouse after it - a leaked capture would
+leave the user's shell eating escape sequences.
 
 ## Performance
 

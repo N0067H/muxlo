@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 pub const MAX_FRAME: u32 = 8 * 1024 * 1024;
 
 pub fn write<W: Write, T: Serialize>(writer: &mut W, value: &T) -> Result<()> {
@@ -115,7 +115,7 @@ mod tests {
                 ("screen request", 7, 7),
                 ("scroll request", 8, 8),
                 ("agent request", 8, 10),
-                ("screen response", 38, 4),
+                ("screen response", 41, 4),
                 ("unchanged", 5, 5),
             ],
             "the wire format changed, so bump VERSION in this file: without that the handshake \
@@ -153,6 +153,10 @@ mod tests {
             ],
             cursor: Some(screen::Cursor { row: 0, col: 1 }),
             app_cursor_keys: true,
+            mouse: screen::Mouse::On {
+                tracking: screen::Tracking::Buttons,
+                encoding: screen::Encoding::Sgr,
+            },
             revision: 5,
             offset: 6,
         }

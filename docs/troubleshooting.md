@@ -89,6 +89,27 @@ the tab, where `ctrl+u` usually means kill-line. Press `ctrl+g` first.
 
 If you are in Normal mode and the view still will not move, there is nothing above the top yet.
 
+## The wheel moves the prompt history instead of the screen
+
+An old muxlo never asked the terminal for the mouse, so the terminal did its own thing with the wheel:
+in the alternate screen it turns each tick into an up or down arrow and sends that as a keystroke. muxlo
+passed the arrow to the session, where a line editor reads it as the previous command. Over the sidebar
+the same arrow switched projects.
+
+muxlo now holds the mouse, so the ticks arrive as mouse events and none of that happens. If you still
+see it, you are on a build from before that - check `muxlo --version` against the one you installed.
+
+## Dragging no longer selects text
+
+Holding the mouse is what makes the wheel work, and a terminal gives the drag to whoever holds it.
+Hold `shift` and drag: terminals keep that for themselves, so the selection and the copy are the
+terminal's again. `space z` first if you want the session without the sidebar in the selection.
+
+## The wheel does nothing in this program
+
+It went to the program, which is the point - it asked the terminal for the mouse and then ignored the
+wheel. muxlo's own scrollback is still there behind `ctrl+g` and `ctrl+u` / `ctrl+d`.
+
 ## A key I bound does nothing
 
 `muxlo` refuses to start on a `keys.toml` it cannot read, naming the word it choked on, so a silent

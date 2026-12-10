@@ -12,8 +12,31 @@ pub struct Screen {
     pub cells: Vec<Cell>,
     pub cursor: Option<Cursor>,
     pub app_cursor_keys: bool,
+    pub mouse: Mouse,
     pub revision: u64,
     pub offset: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mouse {
+    Off,
+    On {
+        tracking: Tracking,
+        encoding: Encoding,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tracking {
+    Buttons,
+    Drags,
+    Motion,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Encoding {
+    Legacy,
+    Sgr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

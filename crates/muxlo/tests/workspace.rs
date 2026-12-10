@@ -23,6 +23,9 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const CTRL_G: &str = "\u{7}";
 const CTRL_U: &str = "\u{15}";
 
+const WHEEL_UP_IN_SIDEBAR: &str = "\u{1b}[<64;5;5M";
+const WHEEL_UP_IN_SESSION: &str = "\u{1b}[<64;50;10M";
+
 #[test]
 fn the_directory_we_start_in_opens_without_being_registered() {
     let yard = Yard::new();
@@ -145,6 +148,54 @@ fn scrolling_back_reaches_output_that_left_the_screen() {
         |line| line.contains("LINE_300"),
         "jumping to the bottom never came back",
     );
+}
+
+#[test]
+fn the_wheel_scrolls_the_session_and_leaves_the_sidebar_alone() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+
+    let mut muxlo = yard.open(&notes);
+    muxlo.wait_for("> notes");
+
+    muxlo.send("for i in $(seq 1 300); do echo LINE_$i; done\r");
+    muxlo.wait_for("LINE_300");
+
+    muxlo.send(&WHEEL_UP_IN_SIDEBAR.repeat(10));
+    muxlo.send(CTRL_G);
+    muxlo.wait_for("NOR");
+
+    let screen = muxlo.screen();
+
+    assert!(
+        screen.contains("LINE_300"),
+        "the wheel over the sidebar moved the session\n{screen}"
+    );
+
+    muxlo.send(&WHEEL_UP_IN_SESSION.repeat(10));
+
+    muxlo.wait_until(
+        |line| line.contains("LINE_260"),
+        "the wheel over the session never reached the earlier output",
+    );
+
+    assert!(!muxlo.screen().contains("LINE_300"));
+}
+
+#[test]
+fn the_wheel_reaches_a_program_that_asked_for_the_mouse() {
+    let yard = Yard::new();
+    let notes = yard.directory("notes");
+
+    let mut muxlo = yard.open(&notes);
+    muxlo.wait_for("> notes");
+
+    muxlo.send("printf '\\033[?1000h\\033[?1006h'; echo RE''ADY; exec cat -v\r");
+    muxlo.wait_for("READY");
+
+    muxlo.send(WHEEL_UP_IN_SESSION);
+
+    muxlo.wait_for("^[[<64;30;10M");
 }
 
 #[test]

@@ -76,9 +76,17 @@ The command line:
 Any command can be shortened as far as it stays unambiguous, so `:o`, `:a`, `:p`, `:n`, `:c` and `:q` all
 reach their commands. A word that reaches none of them says so and nothing happens.
 
-`space z` takes the sidebar and the status line away and gives the session every column. Selecting text
-with the mouse then copies the session and nothing else, which is the one thing a terminal cannot do for
-you while muxlo is drawing two regions into its grid.
+The wheel belongs to the session, not to muxlo. Over the sidebar and the status line it does nothing.
+Over the session it goes to the program running there whenever that program asked the terminal for the
+mouse - Claude Code, vim, less - and only when nothing asked does muxlo scroll its own view instead,
+three lines a tick. Clicks work the same way, so a program that reads the mouse keeps reading it.
+
+Because muxlo now holds the mouse, a plain drag no longer selects text; hold `shift` and drag, which is
+how terminals hand a selection back over an application that grabbed the pointer.
+
+`space z` takes the sidebar and the status line away and gives the session every column, so a `shift`
+drag there copies the session and nothing else, which is the one thing a terminal cannot do for you
+while muxlo is drawing two regions into its grid.
 
 Scrolling back is a mode thing: `ctrl+u` and `ctrl+d` only move the view in Normal mode, so `ctrl+u` still
 reaches the shell as kill-line when you are typing. The status line shows how far back you are, and going

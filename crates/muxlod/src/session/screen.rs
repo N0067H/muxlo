@@ -3,7 +3,9 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::cell::{Cell as TermCell, Flags};
 use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color as VteColor, NamedColor, Rgb};
-use muxlo_protocol::screen::{Cell, Color, Cursor, Screen, Style, TerminalSize};
+use muxlo_protocol::screen::{
+    Cell, Color, Cursor, Encoding, Mouse, Screen, Style, TerminalSize, Tracking,
+};
 
 pub(super) fn capture<T: EventListener>(term: &Term<T>, revision: u64) -> Screen {
     let size = TerminalSize {
@@ -32,9 +34,30 @@ pub(super) fn capture<T: EventListener>(term: &Term<T>, revision: u64) -> Screen
         cells,
         cursor,
         app_cursor_keys: content.mode.contains(TermMode::APP_CURSOR),
+        mouse: mouse(content.mode),
         revision,
         offset: content.display_offset as u16,
     }
+}
+
+fn mouse(mode: TermMode) -> Mouse {
+    let tracking = if mode.contains(TermMode::MOUSE_MOTION) {
+        Tracking::Motion
+    } else if mode.contains(TermMode::MOUSE_DRAG) {
+        Tracking::Drags
+    } else if mode.contains(TermMode::MOUSE_REPORT_CLICK) {
+        Tracking::Buttons
+    } else {
+        return Mouse::Off;
+    };
+
+    let encoding = if mode.contains(TermMode::SGR_MOUSE) {
+        Encoding::Sgr
+    } else {
+        Encoding::Legacy
+    };
+
+    Mouse::On { tracking, encoding }
 }
 
 fn cell(source: &TermCell) -> Cell {

@@ -1,15 +1,21 @@
 use std::collections::HashSet;
 use std::env;
 use std::ffi::OsStr;
+use std::io::stdout;
+use std::panic;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use muxlo_protocol::message::{AgentState, Scroll, SessionId, SessionInfo, Spawn};
-use muxlo_protocol::screen::{self, Screen, TerminalSize};
+use muxlo_protocol::screen::{self, Encoding, Mouse, Screen, TerminalSize, Tracking};
 use ratatui::DefaultTerminal;
 use ratatui::Frame;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyModifiers,
+    MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::crossterm::execute;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -34,6 +40,8 @@ const CHECK: Duration = Duration::from_millis(500);
 const STARTUP_SIZE: TerminalSize = TerminalSize { rows: 24, cols: 80 };
 const UNKNOWN_SIZE: TerminalSize = TerminalSize { rows: 0, cols: 0 };
 
+const WHEEL_LINES: u16 = 3;
+
 const INSERT_HINT: &str = "ctrl+g normal";
 const COMPOSED_KEY: &str = "an input method sent that key - see hooks.toml";
 const EMPTY_HINT: &str = "no tabs here - press space n to open one";
@@ -41,12 +49,27 @@ const PALETTE_HINT: &str = "enter run  esc cancel  up/down choose";
 
 pub fn run(open: Option<PathBuf>) -> Result<()> {
     let mut app = App::new(open)?;
+
+    release_mouse_on_panic();
+
     let mut terminal = ratatui::try_init().context("could not set up the terminal")?;
+    let captured = execute!(stdout(), EnableMouseCapture).context("could not capture the mouse");
 
     let outcome = app.run(&mut terminal);
+
+    let released = execute!(stdout(), DisableMouseCapture).context("could not release the mouse");
     let restored = ratatui::try_restore().context("could not restore the terminal");
 
-    outcome.and(restored)
+    outcome.and(captured).and(released).and(restored)
+}
+
+fn release_mouse_on_panic() {
+    let previous = panic::take_hook();
+
+    panic::set_hook(Box::new(move |info| {
+        let _ = execute!(stdout(), DisableMouseCapture);
+        previous(info);
+    }));
 }
 
 struct App {
@@ -56,6 +79,7 @@ struct App {
     git: Watcher,
     workspaces: Vec<Workspace>,
     active: usize,
+    area: Rect,
     size: TerminalSize,
     screen: Option<Screen>,
     shown: Option<SessionId>,
@@ -146,6 +170,7 @@ impl App {
             git,
             workspaces,
             active: 0,
+            area: Rect::ZERO,
             size: STARTUP_SIZE,
             screen: None,
             shown: None,
@@ -203,6 +228,8 @@ impl App {
     }
 
     fn sync_size(&mut self, area: Rect) -> Result<()> {
+        self.area = area;
+
         let grid = panes(area, self.chrome).grid;
 
         if grid.width == 0 || grid.height == 0 {
@@ -293,9 +320,13 @@ impl App {
             return Ok(());
         }
 
-        if let Event::Key(key) = event::read().context("could not read a terminal event")? {
-            self.handle_key(key);
-            self.dirty = true;
+        match event::read().context("could not read a terminal event")? {
+            Event::Key(key) => {
+                self.handle_key(key);
+                self.dirty = true;
+            }
+            Event::Mouse(mouse) => self.handle_mouse(mouse),
+            _ => {}
         }
 
         Ok(())
@@ -386,6 +417,45 @@ impl App {
         };
 
         self.message = self.client.input(id, bytes).err().map(format_error);
+    }
+
+    fn handle_mouse(&mut self, event: MouseEvent) {
+        let grid = panes(self.area, self.chrome).grid;
+
+        if !grid.contains(Position::new(event.column, event.row)) {
+            return;
+        }
+
+        let mouse = self
+            .screen
+            .as_ref()
+            .map_or(Mouse::Off, |screen| screen.mouse);
+
+        if let Mouse::On { tracking, encoding } = mouse {
+            if let Some(bytes) = encode_mouse(event, tracking, encoding, grid) {
+                self.send_mouse(bytes);
+            }
+
+            return;
+        }
+
+        let how = match event.kind {
+            MouseEventKind::ScrollUp => Scroll::Up(WHEEL_LINES),
+            MouseEventKind::ScrollDown => Scroll::Down(WHEEL_LINES),
+            _ => return,
+        };
+
+        self.scroll(how);
+        self.dirty = true;
+    }
+
+    fn send_mouse(&mut self, bytes: Vec<u8>) {
+        let Some(id) = self.active_id() else {
+            return;
+        };
+
+        self.message = self.client.input(id, bytes).err().map(format_error);
+        self.dirty = true;
     }
 
     fn jump_to_waiting(&mut self, step: isize) {
@@ -1265,6 +1335,83 @@ fn cursor_key(final_byte: u8, app_cursor_keys: bool) -> Vec<u8> {
     let introducer = if app_cursor_keys { b'O' } else { b'[' };
 
     vec![0x1b, introducer, final_byte]
+}
+
+fn encode_mouse(
+    event: MouseEvent,
+    tracking: Tracking,
+    encoding: Encoding,
+    grid: Rect,
+) -> Option<Vec<u8>> {
+    let button = mouse_button(event.kind, tracking)?;
+    let modifiers = mouse_modifiers(event.modifiers);
+    let released = matches!(event.kind, MouseEventKind::Up(_));
+
+    let column = event.column - grid.x + 1;
+    let row = event.row - grid.y + 1;
+
+    match encoding {
+        Encoding::Sgr => {
+            let report = button | modifiers;
+            let final_byte = if released { 'm' } else { 'M' };
+
+            Some(format!("\x1b[<{report};{column};{row}{final_byte}").into_bytes())
+        }
+        Encoding::Legacy => {
+            let code = if released { 3 } else { button };
+            let report = (code | modifiers) + 32;
+            let column = u8::try_from(column + 32).ok()?;
+            let row = u8::try_from(row + 32).ok()?;
+
+            Some(vec![0x1b, b'[', b'M', report, column, row])
+        }
+    }
+}
+
+fn mouse_button(kind: MouseEventKind, tracking: Tracking) -> Option<u8> {
+    match kind {
+        MouseEventKind::Down(button) | MouseEventKind::Up(button) => Some(mouse_code(button)),
+        MouseEventKind::Drag(button) => match tracking {
+            Tracking::Buttons => None,
+            Tracking::Drags | Tracking::Motion => Some(mouse_code(button) + 32),
+        },
+        MouseEventKind::Moved => match tracking {
+            Tracking::Buttons | Tracking::Drags => None,
+            Tracking::Motion => Some(35),
+        },
+        MouseEventKind::ScrollUp => Some(64),
+        MouseEventKind::ScrollDown => Some(65),
+        MouseEventKind::ScrollLeft => Some(66),
+        MouseEventKind::ScrollRight => Some(67),
+    }
+}
+
+fn mouse_code(button: MouseButton) -> u8 {
+    match button {
+        MouseButton::Left => 0,
+        MouseButton::Middle => 1,
+        MouseButton::Right => 2,
+    }
+}
+
+fn mouse_modifiers(modifiers: KeyModifiers) -> u8 {
+    let shift = if modifiers.contains(KeyModifiers::SHIFT) {
+        4
+    } else {
+        0
+    };
+    let alt = if modifiers.contains(KeyModifiers::ALT) {
+        8
+    } else {
+        0
+    };
+    let control = if modifiers.contains(KeyModifiers::CONTROL) {
+        16
+    } else {
+        0
+    };
+
+    shift | alt | control
 }
 
 fn function_key(number: u8) -> Option<Vec<u8>> {
