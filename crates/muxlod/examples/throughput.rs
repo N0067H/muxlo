@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use muxlo_protocol::screen::TerminalSize;
@@ -11,7 +11,7 @@ const SIZE: TerminalSize = TerminalSize {
 
 fn revision(session: &Session) -> u64 {
     session
-        .screen(0)
+        .screen(0, Duration::ZERO)
         .ok()
         .flatten()
         .map_or(0, |screen| screen.revision)
@@ -48,7 +48,7 @@ fn main() -> Result<()> {
         }
     }
 
-    let elapsed = started.elapsed() - std::time::Duration::from_millis(200);
+    let elapsed = started.elapsed() - Duration::from_millis(200);
     let megabytes = bytes as f64 / 1_048_576.0;
 
     println!(

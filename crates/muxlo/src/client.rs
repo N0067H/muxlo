@@ -86,12 +86,18 @@ impl Client {
         Ok(())
     }
 
-    pub fn screen(&mut self, id: SessionId, since: u64) -> Result<Option<Screen>> {
-        match self.ask(&Request::Screen { id, since })? {
+    pub fn screen(&mut self, id: SessionId, since: u64, wait: Duration) -> Result<Option<Screen>> {
+        match self.ask(&Request::Screen { id, since, wait })? {
             Response::Screen(screen) => Ok(Some(screen)),
             Response::Unchanged => Ok(None),
             other => unexpected(other),
         }
+    }
+
+    pub fn wake(&mut self, id: SessionId) -> Result<()> {
+        self.ask(&Request::Wake { id })?;
+
+        Ok(())
     }
 
     pub fn scroll(&mut self, id: SessionId, how: Scroll) -> Result<()> {

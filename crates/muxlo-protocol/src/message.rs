@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +28,7 @@ pub enum Request {
     Screen {
         id: SessionId,
         since: u64,
+        wait: Duration,
     },
     Scroll {
         id: SessionId,
@@ -38,6 +40,9 @@ pub enum Request {
     Agent {
         id: SessionId,
         state: Option<AgentState>,
+    },
+    Wake {
+        id: SessionId,
     },
 }
 

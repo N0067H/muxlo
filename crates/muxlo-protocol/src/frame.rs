@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 pub const MAX_FRAME: u32 = 8 * 1024 * 1024;
 
 pub fn write<W: Write, T: Serialize>(writer: &mut W, value: &T) -> Result<()> {
@@ -62,6 +62,7 @@ fn closed(error: &std::io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
+    use std::time::Duration;
 
     use super::*;
     use crate::message::{AgentState, Response, Scroll};
@@ -80,6 +81,7 @@ mod tests {
                 encode(&Request::Screen {
                     id: SessionId(7),
                     since: 9,
+                    wait: Duration::from_millis(250),
                 }),
             ),
             (
@@ -112,7 +114,7 @@ mod tests {
                 ("status", 5, 1),
                 ("shutdown", 5, 2),
                 ("done", 5, 0),
-                ("screen request", 7, 7),
+                ("screen request", 12, 7),
                 ("scroll request", 8, 8),
                 ("agent request", 8, 10),
                 ("screen response", 41, 4),

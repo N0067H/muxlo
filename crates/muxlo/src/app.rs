@@ -12,8 +12,8 @@ use muxlo_protocol::screen::{self, Encoding, Mouse, Screen, TerminalSize, Tracki
 use ratatui::DefaultTerminal;
 use ratatui::Frame;
 use ratatui::crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyModifiers,
-    MouseButton, MouseEvent, MouseEventKind,
+    DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton,
+    MouseEvent, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
@@ -22,6 +22,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
 use crate::agent;
+use crate::app::feed::{Feed, Signal, Watched};
 use crate::app::hook::Hooks;
 use crate::app::keymap::{Action, Choice, Keymap, Section};
 use crate::app::prompt::Prompt;
@@ -29,13 +30,13 @@ use crate::client::Client;
 use crate::git::Watcher;
 use crate::project::{self, Project, Registry};
 
+pub mod feed;
 pub mod hook;
 pub mod keymap;
 pub mod layout;
 pub mod prompt;
 
 const SIDEBAR_WIDTH: u16 = 20;
-const FRAME: Duration = Duration::from_millis(16);
 const CHECK: Duration = Duration::from_millis(500);
 const STARTUP_SIZE: TerminalSize = TerminalSize { rows: 24, cols: 80 };
 const UNKNOWN_SIZE: TerminalSize = TerminalSize { rows: 0, cols: 0 };
@@ -191,7 +192,9 @@ impl App {
     }
 
     fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
-        let outcome = self.event_loop(terminal);
+        let outcome = Client::connect()
+            .and_then(Feed::start)
+            .and_then(|feed| self.event_loop(terminal, &feed));
 
         let restored = match self.mode {
             Mode::Insert => Ok(()),
@@ -203,14 +206,14 @@ impl App {
         outcome.and(restored).and(saved)
     }
 
-    fn event_loop(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
+    fn event_loop(&mut self, terminal: &mut DefaultTerminal, feed: &Feed) -> Result<()> {
         while !self.quit {
             terminal
                 .autoresize()
                 .context("could not read the terminal size")?;
 
             self.sync_size(terminal.get_frame().area())?;
-            self.refresh()?;
+            self.retarget(feed)?;
 
             if self.dirty {
                 terminal
@@ -220,7 +223,9 @@ impl App {
                 self.dirty = false;
             }
 
-            self.handle_events()?;
+            let signal = feed.next(CHECK.saturating_sub(self.checked.elapsed()))?;
+
+            self.handle_signal(signal);
             self.close_exited()?;
         }
 
@@ -275,30 +280,29 @@ impl App {
         }
     }
 
-    fn refresh(&mut self) -> Result<()> {
-        let Some(id) = self.active_id() else {
-            self.dirty |= self.screen.is_some() || self.shown.is_some();
-            self.screen = None;
-            self.shown = None;
+    fn retarget(&mut self, feed: &Feed) -> Result<()> {
+        let id = self.active_id();
 
+        if id == self.shown {
             return Ok(());
-        };
-
-        let since = match (self.shown, &self.screen) {
-            (Some(shown), Some(screen)) if shown == id => screen.revision,
-            _ => 0,
-        };
-
-        if let Some(screen) = self.client.screen(id, since)? {
-            self.screen = Some(screen);
-            self.dirty = true;
         }
 
-        if self.shown != Some(id) {
-            self.dirty = true;
-        }
+        let previous = self.shown;
 
-        self.shown = Some(id);
+        self.shown = id;
+        self.screen = match id {
+            Some(id) => self.client.screen(id, 0, Duration::ZERO)?,
+            None => None,
+        };
+        self.dirty = true;
+
+        let since = self.screen.as_ref().map_or(0, |screen| screen.revision);
+
+        feed.watch(id.map(|id| Watched { id, since }));
+
+        if let Some(previous) = previous {
+            let _ = self.client.wake(previous);
+        }
 
         Ok(())
     }
@@ -315,21 +319,23 @@ impl App {
 }
 
 impl App {
-    fn handle_events(&mut self) -> Result<()> {
-        if !event::poll(FRAME).context("could not wait for a terminal event")? {
-            return Ok(());
-        }
-
-        match event::read().context("could not read a terminal event")? {
-            Event::Key(key) => {
+    fn handle_signal(&mut self, signal: Option<Signal>) {
+        match signal {
+            Some(Signal::Terminal(Event::Key(key))) => {
                 self.handle_key(key);
                 self.dirty = true;
             }
-            Event::Mouse(mouse) => self.handle_mouse(mouse),
-            _ => {}
+            Some(Signal::Terminal(Event::Mouse(mouse))) => self.handle_mouse(mouse),
+            Some(Signal::Terminal(Event::Resize(_, _))) => self.dirty = true,
+            Some(Signal::Terminal(_)) => {}
+            Some(Signal::Frame(id, screen)) if self.shown == Some(id) => {
+                self.screen = Some(screen);
+                self.dirty = true;
+            }
+            Some(Signal::Frame(_, _)) => {}
+            Some(Signal::Ended) => self.quit = true,
+            None => {}
         }
-
-        Ok(())
     }
 
     fn handle_key(&mut self, key: KeyEvent) {

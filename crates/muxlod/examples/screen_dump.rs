@@ -114,7 +114,7 @@ fn unescape(text: &str) -> String {
 
 fn print_screen(session: &Session) -> Result<()> {
     let screen = session
-        .screen(0)?
+        .screen(0, Duration::ZERO)?
         .unwrap_or_else(|| unreachable!("revision 0 is never current"));
     println!("--- screen {}x{} ---", screen.size.rows, screen.size.cols);
 

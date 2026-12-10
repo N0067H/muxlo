@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
+use std::time::Duration;
 
 use alacritty_terminal::event::VoidListener;
 use alacritty_terminal::grid::{Dimensions, Scroll as Scrolling};
@@ -33,7 +34,7 @@ pub struct SessionConfig {
 
 #[derive(Default)]
 pub struct Manager {
-    sessions: HashMap<SessionId, Session>,
+    sessions: HashMap<SessionId, Arc<Session>>,
     last_id: u64,
 }
 
@@ -52,16 +53,16 @@ impl Manager {
             .push(("MUXLO_SESSION".to_string(), id.0.to_string()));
 
         let session = Session::spawn(label, config)?;
-        self.sessions.insert(id, session);
+        self.sessions.insert(id, Arc::new(session));
 
         Ok(id)
     }
 
-    pub fn get(&self, id: SessionId) -> Option<&Session> {
+    pub fn get(&self, id: SessionId) -> Option<&Arc<Session>> {
         self.sessions.get(&id)
     }
 
-    pub fn remove(&mut self, id: SessionId) -> Option<Session> {
+    pub fn remove(&mut self, id: SessionId) -> Option<Arc<Session>> {
         self.sessions.remove(&id)
     }
 
@@ -77,9 +78,9 @@ pub struct Session {
     pub label: String,
     pub config: SessionConfig,
     agent: Mutex<Option<AgentState>>,
-    master: Box<dyn MasterPty + Send>,
+    master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
-    terminal: Arc<Mutex<Display>>,
+    terminal: Arc<Terminal>,
     reaper: Arc<Mutex<Reaper>>,
     exit: Arc<ExitSlot>,
     size: Mutex<TerminalSize>,
@@ -111,17 +112,21 @@ impl Session {
             .take_writer()
             .context("could not write to the pty")?;
 
-        let terminal = Arc::new(Mutex::new(Display {
-            term: Term::new(
-                Config {
-                    scrolling_history: config.scrollback,
-                    ..Config::default()
-                },
-                &Grid(config.size),
-                VoidListener,
-            ),
-            revision: 1,
-        }));
+        let terminal = Arc::new(Terminal {
+            display: Mutex::new(Display {
+                term: Term::new(
+                    Config {
+                        scrolling_history: config.scrollback,
+                        ..Config::default()
+                    },
+                    &Grid(config.size),
+                    VoidListener,
+                ),
+                revision: 1,
+                wakes: 0,
+            }),
+            changed: Condvar::new(),
+        });
         let exit = Arc::new(ExitSlot::default());
 
         thread::Builder::new()
@@ -137,7 +142,7 @@ impl Session {
         Ok(Self {
             label,
             agent: Mutex::new(None),
-            master: pair.master,
+            master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
             terminal,
             reaper,
@@ -165,17 +170,18 @@ impl Session {
 
     pub fn resize(&self, size: TerminalSize) -> Result<()> {
         self.master
+            .lock()
+            .map_err(|_| anyhow!("the pty handle is poisoned"))?
             .resize(pty_size(size))
             .context("could not resize the pty")?;
 
-        let mut display = self
-            .terminal
-            .lock()
-            .map_err(|_| anyhow!("the terminal state is poisoned"))?;
+        let mut display = self.terminal.display()?;
 
         display.term.resize(Grid(size));
         display.revision += 1;
         drop(display);
+
+        self.terminal.changed.notify_all();
 
         *self
             .size
@@ -193,10 +199,7 @@ impl Session {
     }
 
     pub fn scroll(&self, how: Scroll) -> Result<()> {
-        let mut display = self
-            .terminal
-            .lock()
-            .map_err(|_| anyhow!("the terminal state is poisoned"))?;
+        let mut display = self.terminal.display()?;
 
         let before = display.term.grid().display_offset();
 
@@ -204,15 +207,24 @@ impl Session {
 
         if display.term.grid().display_offset() != before {
             display.revision += 1;
+            drop(display);
+
+            self.terminal.changed.notify_all();
         }
 
         Ok(())
     }
 
-    pub fn screen(&self, since: u64) -> Result<Option<Screen>> {
-        let display = self
+    pub fn screen(&self, since: u64, wait: Duration) -> Result<Option<Screen>> {
+        let display = self.terminal.display()?;
+        let wakes = display.wakes;
+
+        let (display, _) = self
             .terminal
-            .lock()
+            .changed
+            .wait_timeout_while(display, wait, |display| {
+                display.revision == since && display.wakes == wakes
+            })
             .map_err(|_| anyhow!("the terminal state is poisoned"))?;
 
         if display.revision == since {
@@ -220,6 +232,10 @@ impl Session {
         }
 
         Ok(Some(screen::capture(&display.term, display.revision)))
+    }
+
+    pub fn wake(&self) -> Result<()> {
+        self.terminal.wake()
     }
 
     pub fn agent(&self) -> Result<Option<AgentState>> {
@@ -330,15 +346,36 @@ fn pty_size(size: TerminalSize) -> PtySize {
     }
 }
 
+struct Terminal {
+    display: Mutex<Display>,
+    changed: Condvar,
+}
+
+impl Terminal {
+    fn display(&self) -> Result<MutexGuard<'_, Display>> {
+        self.display
+            .lock()
+            .map_err(|_| anyhow!("the terminal state is poisoned"))
+    }
+
+    fn wake(&self) -> Result<()> {
+        self.display()?.wakes += 1;
+        self.changed.notify_all();
+
+        Ok(())
+    }
+}
+
 struct Display {
     term: Term<VoidListener>,
     revision: u64,
+    wakes: u64,
 }
 
 fn pump(
     mut reader: Box<dyn Read + Send>,
     mut child: Box<dyn Child + Send + Sync>,
-    terminal: &Mutex<Display>,
+    terminal: &Terminal,
     exit: &ExitSlot,
     reaper: &Mutex<Reaper>,
 ) {
@@ -349,17 +386,22 @@ fn pump(
         match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => {
-                let Ok(mut display) = terminal.lock() else {
+                let Ok(mut display) = terminal.display.lock() else {
                     break;
                 };
 
                 parser.advance(&mut display.term, &buffer[..read]);
                 display.revision += 1;
+                drop(display);
+
+                terminal.changed.notify_all();
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
     }
+
+    let _ = terminal.wake();
 
     if let Ok(mut reaper) = reaper.lock() {
         reaper.reaped = true;
@@ -429,6 +471,8 @@ impl ExitSlot {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use muxlo_protocol::screen::{Color, Cursor};
 
     use super::*;
@@ -533,6 +577,47 @@ mod tests {
     }
 
     #[test]
+    fn a_screen_request_waits_until_the_child_prints() {
+        let session = run("sleep 0.2; printf 'late'", SMALL);
+        let revision = snapshot(&session).revision;
+
+        let screen = session
+            .screen(revision, Duration::from_secs(2))
+            .expect("the screen should be readable");
+
+        assert!(
+            screen.is_some(),
+            "the request gave up before anything moved"
+        );
+    }
+
+    #[test]
+    fn waking_a_session_releases_a_request_waiting_on_it() {
+        let session = Arc::new(run("exec sleep 30", SMALL));
+        let revision = snapshot(&session).revision;
+
+        thread::spawn({
+            let session = Arc::clone(&session);
+
+            move || {
+                thread::sleep(Duration::from_millis(50));
+                session.wake().expect("the session should wake");
+            }
+        });
+
+        let started = Instant::now();
+        let screen = session
+            .screen(revision, Duration::from_secs(10))
+            .expect("the screen should be readable");
+
+        assert!(screen.is_none());
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the wake did not release the request"
+        );
+    }
+
+    #[test]
     fn killing_a_session_that_already_exited_signals_nothing() {
         let session = run("exit 0", SMALL);
         session.wait().expect("the shell should exit");
@@ -610,14 +695,14 @@ mod tests {
 
     fn snapshot(session: &Session) -> Screen {
         session
-            .screen(0)
+            .screen(0, Duration::ZERO)
             .expect("the screen should be readable")
             .expect("revision 0 is never current")
     }
 
     fn row(session: &Session, line: u16) -> String {
         session
-            .screen(0)
+            .screen(0, Duration::ZERO)
             .expect("the screen should be readable")
             .expect("revision 0 is never current")
             .text(line)

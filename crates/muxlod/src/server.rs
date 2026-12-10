@@ -105,24 +105,24 @@ impl Server {
 
                 Ok(Response::Done)
             }
-            Request::Screen { id, since } => {
-                match self.with(id, |session| session.screen(since))? {
-                    Some(screen) => Ok(Response::Screen(screen)),
-                    None => Ok(Response::Unchanged),
-                }
+            Request::Screen { id, since, wait } => {
+                let screen = self.with(id, |session| session.screen(since, wait))?;
+
+                Ok(screen.map_or(Response::Unchanged, Response::Screen))
             }
             Request::Scroll { id, how } => {
                 self.with(id, |session| session.scroll(how))?;
 
                 Ok(Response::Done)
             }
-            Request::Kill { id } => {
-                self.manager()?.remove(id);
+            Request::Kill { id } => self.kill(id),
+            Request::Agent { id, state } => {
+                self.with(id, |session| session.set_agent(state))?;
 
                 Ok(Response::Done)
             }
-            Request::Agent { id, state } => {
-                self.with(id, |session| session.set_agent(state))?;
+            Request::Wake { id } => {
+                self.with(id, |session| session.wake())?;
 
                 Ok(Response::Done)
             }
@@ -178,13 +178,25 @@ impl Server {
         Ok(Response::Spawned(id))
     }
 
+    fn kill(&self, id: SessionId) -> Result<Response> {
+        let Some(session) = self.manager()?.remove(id) else {
+            return Ok(Response::Done);
+        };
+
+        session.kill()?;
+        session.wake()?;
+
+        Ok(Response::Done)
+    }
+
     fn with<R>(&self, id: SessionId, act: impl FnOnce(&Session) -> Result<R>) -> Result<R> {
-        let manager = self.manager()?;
-        let session = manager
+        let session = self
+            .manager()?
             .get(id)
+            .cloned()
             .with_context(|| format!("there is no session {}", id.0))?;
 
-        act(session)
+        act(&session)
     }
 
     fn manager(&self) -> Result<MutexGuard<'_, Manager>> {
