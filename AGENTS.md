@@ -158,6 +158,7 @@ crates/muxlo/            the client
   project.rs             add, list, and switch projects
   git.rs                 branch, dirty state and worktrees, read by running git
   app.rs                 TUI state, input modes, drawing
+  app/feed.rs            the input and screen threads the event loop waits on
   app/keymap.rs          keys to named actions, and the user's overrides
   app/prompt.rs          the command line, its history and its completions
   tests/workspace.rs     drives the real binary in a pty and reads the screen back

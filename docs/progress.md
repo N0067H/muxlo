@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-07
+Last updated: 2026-12-10
 
 ## Where we are
 
@@ -40,6 +40,7 @@ crates/muxlo/               the client
   src/agent.rs              reads each agent's own event shape into one state
   src/git.rs                branch and dirty state, read by running git
   src/app.rs                TUI state, input modes, key encoding, drawing
+  src/app/feed.rs           the input and screen threads the event loop waits on
   src/app/keymap.rs         keys to named actions, and the user's overrides
   src/app/layout.rs         the tab layout written to ~/.config/muxlo/layout.toml
 
@@ -273,10 +274,20 @@ before anything is allocated. The first message is a `Hello` carrying the protoc
 that speaks a different one says so instead of misreading the next frame. `postcard` because the screen is
 the hot message: JSON would turn a grid into hundreds of kilobytes a frame.
 
-Polling is cheap because `Screen` carries a revision. The reader thread bumps it on every parser advance and
-every resize, the client asks for a screen `since` the revision it already has, and the daemon answers
-`Unchanged` when nothing moved. An idle session costs one small round trip a frame instead of a full grid.
-Revisions start at 1 so `since: 0` always gets a real screen, which is what a client does on a fresh tab.
+Nobody polls. `Screen` carries a revision that the reader thread bumps on every parser advance and every
+resize, and a screen request carries both the revision the client already has and how long it is willing
+to wait. The daemon answers at once when the revision moved, and otherwise parks the asking thread on a
+condition variable until the session changes or the wait runs out. Revisions start at 1 so `since: 0`
+always gets a real screen, which is what a client does on a fresh tab.
+
+The wait is a second a time, so an idle muxlo wakes once a second instead of sixty times. Retargeting does
+not have to wait that out: `Wake` nudges the session a client is leaving, which releases the thread parked
+on it so the watcher can move to the tab we switched to. `Kill` wakes the session it removes for the same
+reason, and so does a reader thread that reaches the end of its pty.
+
+A waiting request must not hold the registry, or input would queue behind it. The registry hands out
+`Arc<Session>` and the lock is dropped before the session is touched, so a screen request parked for a
+second costs nothing to the keystroke arriving beside it.
 
 Reattach falls out of the labels. The client tags every session it spawns with its project name, and on
 start it groups what the daemon already holds by that label. A project with live sessions gets them back in
@@ -453,8 +464,9 @@ the Git work.
 - `alacritty_terminal` breaks API between minor versions. Pin it and read the changelog before bumping.
 - Ratatui 0.30 splits into `ratatui-core`, `ratatui-widgets` and a backend crate. The public API we use is
   re-exported from `ratatui`, so we never name the subcrates.
-- Ratatui writes a style reset and a cursor move on every frame even when nothing changed, so muxlo never
-  idles at zero output. Worth measuring when M7 looks at idle CPU.
+- Ratatui writes a style reset and a cursor move on every frame even when nothing changed, so a redraw is
+  never free. The loop only draws when something marked itself dirty, which is what keeps that off the
+  idle path.
 - We only have Linux here (NixOS, x86_64). CI covers macOS, but nothing on macOS has been run by hand.
 - The descriptor and child-process test reads `/proc`, so it only runs on Linux.
 - Before M4, closing the TUI kills the child processes. That is on purpose, from the PTY ownership decision.
@@ -647,11 +659,12 @@ handshake and then sent a reply the new client could not read: `could not decode
 of buffer, expected more data`. The check in `greet` was right all along; nothing ever gave it a reason to
 fire.
 
-VERSION is 3 now, and `the_wire_format_is_pinned_to_the_protocol_version` holds the encoded length and
+VERSION is 4 now, and `the_wire_format_is_pinned_to_the_protocol_version` holds the encoded length and
 variant byte of seven representative messages, so the next change to the format fails a test that names
 the bump as the fix. The numbers in it were measured, not predicted - the first guess was wrong on two of
-the seven. It earned its keep at 3: adding `Mouse` to `Screen` grew the pinned screen response from 38
-bytes to 41, and the test failed before anything else did.
+the seven. It earned its keep twice: adding `Mouse` to `Screen` grew the pinned screen response from 38
+bytes to 41, and giving the screen request its `wait` grew that request from 7 bytes to 12. Both times
+the test failed before anything else did.
 
 Reproduced end to end by building the daemon from the commit before the change in a worktree and pointing
 the current client at it. It now stops with `this daemon speaks protocol 1 and the client speaks 2`, and
@@ -768,16 +781,22 @@ session whose 10,000 line scrollback is full of 200 column lines. The last numbe
 than waste. Ten heavily scrolled sessions would be most of half a gigabyte. `DEFAULT_SCROLLBACK` is where
 that is decided, and nothing lets a user change it yet.
 
-Idle CPU, one session open and nothing happening: the daemon costs **0.3%** of a core and the interface
-**0.8%**. The interface was 3.7% before this was measured, because the loop redrew sixty times a second
-whether or not anything had changed. It now tracks whether anything did and skips the draw when nothing
-has, which took it to 0.8% without touching how fast output appears. What is left is the screen poll
-itself, one small round trip per frame, and that is the price of output showing up within 16ms rather
-than on a timer.
+Idle CPU, one session open and nothing happening: **0.07%** of a core for the interface and **0.00%** for
+the daemon, with 17 context switches a second between them. It was 0.60% and 303 switches a second while
+the interface asked for a screen every 16ms whether or not anything had changed, and 3.7% before the draw
+itself learned to skip. Waiting on the daemon rather than asking it took the last of it: nothing wakes
+either process until a key is pressed, a session prints, or the half-second session check comes around.
 
-Checked afterwards that output arriving with nobody touching the keyboard still draws: a backgrounded
-`sleep 3` then an echo was absent from the screen at two seconds and present at six, with no key pressed
-in between.
+Output arrives sooner for the same reason. A line printed by a child was on screen **19-25ms** later,
+where the poll made it **33-38ms**, both measured by printing a marker from a backgrounded `sleep` and
+watching the drawn bytes for it, with nobody touching the keyboard.
+
+Both were measured at 50x200 in a real pty, with the interface and the daemon sampled from `/proc`.
+
+What costs now is the frame itself. One 50x200 screen is 10,000 cells and **101 KB** on the wire, 10.1
+bytes a cell, and capture, encode and decode together take 503us of it. A session printing steadily costs
+about 1.5% of a core across both processes, almost all of it that round trip, because every change sends
+the whole grid even when one line moved.
 
 CI was written at M0 and had never run: it triggered on `main` while the branch here is `master`. It also
 linted only the default targets, so `tests/workspace.rs` was outside it. Both fixed, and `release.yml`

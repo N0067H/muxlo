@@ -188,9 +188,10 @@ muxlo (TUI)                    muxlod (daemon)
           $XDG_RUNTIME_DIR/muxlo/ , 0600
 ```
 
-The daemon owns every PTY and parses the terminal output into a screen. The interface asks for a screen
-only when it changed, so an idle session costs one small round trip per frame. The socket is owner-only in
-your runtime directory, and nothing from a session is ever written to disk.
+The daemon owns every PTY and parses the terminal output into a screen. The interface does not poll it: it
+asks for the next screen and waits, so nothing wakes either process while nothing is happening, and a line
+a program prints reaches the screen as soon as the daemon has parsed it. The socket is owner-only in your
+runtime directory, and nothing from a session is ever written to disk.
 
 `muxlo daemon status|start|stop` and `muxlo session list|kill` reach the daemon directly.
 
